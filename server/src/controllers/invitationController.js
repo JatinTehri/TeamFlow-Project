@@ -131,7 +131,7 @@ const createInvitation = async (req, res, next) => {
 
     const inviteUrl = buildInvitationUrl(rawToken);
 
-    // 3. Send email notification via configured provider (Resend -> SMTP -> Dev Simulation)
+    // 3. Send email notification via Nodemailer SMTP (or dev simulation when unconfigured)
     let emailResult = null;
     try {
       const inviter = await User.findById(req.user._id);
@@ -148,17 +148,17 @@ const createInvitation = async (req, res, next) => {
         sent: false,
         reason: err.message,
         deliveryStatus: 'failed',
-        provider: 'resend',
+        provider: 'smtp',
       };
     }
 
     let statusMessage = `Invitation email sent successfully to ${cleanEmail}.`;
     if (emailResult?.sent) {
-      statusMessage = `Invitation email sent successfully to ${cleanEmail} via ${emailResult.provider === 'resend' ? 'Resend' : 'email provider'}.`;
+      statusMessage = `Invitation email sent successfully to ${cleanEmail} via ${emailResult.provider === 'smtp' ? 'Gmail SMTP' : 'email provider'}.`;
     } else if (emailResult?.deliveryStatus === 'failed') {
-      statusMessage = `Invitation created, but email delivery failed (${emailResult.reason || 'provider error'}). You can copy and share the link manually.`;
+      statusMessage = `Invitation created, but email delivery failed (${emailResult.reason || 'SMTP error'}). You can copy and share the link manually.`;
     } else if (emailResult?.deliveryStatus === 'simulated_dev_log') {
-      statusMessage = `Invitation created. Email was not delivered (Resend is not configured in this environment; simulation logged in console). You can copy the link manually.`;
+      statusMessage = `Invitation created. Email was not delivered (SMTP is not configured in this environment; simulation logged in console). You can copy the link manually.`;
     }
 
     res.status(201).json({
@@ -637,7 +637,7 @@ const resendInvitation = async (req, res, next) => {
 
     const inviteUrl = buildInvitationUrl(rawToken);
 
-    // Send email notification via configured provider (Resend -> SMTP -> Dev Simulation)
+    // Send email notification via Nodemailer SMTP (or dev simulation when unconfigured)
     let emailResult = null;
     try {
       const inviter = await User.findById(req.user._id);
@@ -654,17 +654,17 @@ const resendInvitation = async (req, res, next) => {
         sent: false,
         reason: err.message,
         deliveryStatus: 'failed',
-        provider: 'resend',
+        provider: 'smtp',
       };
     }
 
     let statusMessage = `Invitation email resent successfully to ${invitation.email}.`;
     if (emailResult?.sent) {
-      statusMessage = `Invitation email resent successfully to ${invitation.email} via ${emailResult.provider === 'resend' ? 'Resend' : 'email provider'}.`;
+      statusMessage = `Invitation email resent successfully to ${invitation.email} via ${emailResult.provider === 'smtp' ? 'Gmail SMTP' : 'email provider'}.`;
     } else if (emailResult?.deliveryStatus === 'failed') {
-      statusMessage = `Invitation token regenerated, but email delivery failed (${emailResult.reason || 'provider error'}). You can copy and share the link manually.`;
+      statusMessage = `Invitation token regenerated, but email delivery failed (${emailResult.reason || 'SMTP error'}). You can copy and share the link manually.`;
     } else if (emailResult?.deliveryStatus === 'simulated_dev_log') {
-      statusMessage = `Invitation resent. Email was not delivered (Resend is not configured in this environment; simulation logged in console). You can copy the link manually.`;
+      statusMessage = `Invitation resent. Email was not delivered (SMTP is not configured in this environment; simulation logged in console). You can copy the link manually.`;
     }
 
     res.status(200).json({

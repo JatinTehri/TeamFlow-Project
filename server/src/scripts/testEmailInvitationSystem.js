@@ -95,15 +95,14 @@ async function runTestSuite() {
   console.log('\n--- SECTION 2: Mailer & Invitation Email Template ---');
 
   let mockSentPayload = null;
-  mailer.setMockResendClient({
-    emails: {
-      send: async (payload) => {
-        mockSentPayload = payload;
-        return {
-          data: { id: 'resend_email_test_12345' },
-          error: null,
-        };
-      },
+  mailer.setMockSmtpTransporter({
+    sendMail: async (payload) => {
+      mockSentPayload = payload;
+      return {
+        messageId: '<smtp_email_test_12345@gmail.com>',
+        accepted: [payload.to],
+        rejected: [],
+      };
     },
   });
 
@@ -115,11 +114,11 @@ async function runTestSuite() {
     inviteToken: rawToken,
   });
 
-  assert(emailResult.sent === true, 'Email successfully processed by provider');
-  assert(emailResult.messageId === 'resend_email_test_12345', 'Returned messageId matches Resend ID');
-  assert(emailResult.deliveryStatus === 'accepted_by_provider', 'Delivery status is accepted_by_provider');
-  assert(mockSentPayload !== null, 'Resend client received payload');
-  assert(Array.isArray(mockSentPayload.to) && mockSentPayload.to[0] === 'alex.test@example.com', 'Recipient email set correctly');
+  assert(emailResult.sent === true, 'Email successfully processed by SMTP provider');
+  assert(emailResult.messageId === '<smtp_email_test_12345@gmail.com>', 'Returned messageId matches SMTP ID');
+  assert(emailResult.deliveryStatus === 'accepted_by_smtp', 'Delivery status is accepted_by_smtp');
+  assert(mockSentPayload !== null, 'SMTP transporter received payload');
+  assert(mockSentPayload.to === 'alex.test@example.com', 'Recipient email set correctly');
   assert(mockSentPayload.subject.includes('Acme SaaS Global'), 'Subject line includes organisation name');
 
   // Verify HTML Template contains required elements
@@ -143,7 +142,11 @@ async function runTestSuite() {
       NODE_ENV: process.env.NODE_ENV,
       CLIENT_URL: process.env.CLIENT_URL,
       FRONTEND_URL: process.env.FRONTEND_URL,
-      RESEND_API_KEY: process.env.RESEND_API_KEY,
+      SMTP_HOST: process.env.SMTP_HOST,
+      SMTP_PORT: process.env.SMTP_PORT,
+      SMTP_SECURE: process.env.SMTP_SECURE,
+      SMTP_USER: process.env.SMTP_USER,
+      SMTP_PASS: process.env.SMTP_PASS,
     };
     try {
       const { buildInvitationUrl } = require('../config/env');
@@ -153,7 +156,11 @@ async function runTestSuite() {
       process.env.NODE_ENV = 'production';
       process.env.CLIENT_URL = `${prodPublicUrl}/`;
       process.env.FRONTEND_URL = 'http://localhost:5173';
-      process.env.RESEND_API_KEY = 're_test_prod_key';
+      process.env.SMTP_HOST = 'smtp.gmail.com';
+      process.env.SMTP_PORT = '465';
+      process.env.SMTP_SECURE = 'true';
+      process.env.SMTP_USER = 'sender@gmail.com';
+      process.env.SMTP_PASS = 'mock-app-pass';
 
       mockSentPayload = null;
       const prodEmailResult = await mailer.sendInvitationEmail({
@@ -166,7 +173,7 @@ async function runTestSuite() {
 
       const expectedProdInviteUrl = `${prodPublicUrl}/invite/${rawToken}`;
       assert(prodEmailResult.sent === true, 'Production invitation email sends when public CLIENT_URL is configured');
-      assert(mockSentPayload !== null, 'Resend client called in production mode');
+      assert(mockSentPayload !== null, 'SMTP transporter called in production mode');
       assert(buildInvitationUrl(rawToken) === expectedProdInviteUrl, 'buildInvitationUrl produces exact public URL without double slash');
       assert(mockSentPayload.html.includes(`href="${expectedProdInviteUrl}"`), 'Production HTML button href uses public CLIENT_URL');
       assert(mockSentPayload.html.includes(`>${expectedProdInviteUrl}</a>`), 'Production HTML fallback link uses public CLIENT_URL');
@@ -342,7 +349,7 @@ async function runTestSuite() {
   assert(employeesContent.includes('getInviteStatusBadge'), 'Employees.jsx renders invitation status badges');
   assert(employeesContent.includes('handleResendInvitation'), 'Employees.jsx implements invitation resend handler');
   assert(employeesContent.includes('handleRevokeInvitation'), 'Employees.jsx implements invitation cancel handler');
-  assert(employeesContent.includes('Invitation Email Sent via Resend'), 'Employees.jsx displays Resend delivery confirmation banner');
+  assert(employeesContent.includes('Invitation Email Sent via SMTP'), 'Employees.jsx displays SMTP delivery confirmation banner');
   assert(employeesContent.includes('Development Simulation Mode'), 'Employees.jsx displays Dev Simulation notification');
   assert(employeesContent.includes('Direct Invitation Link'), 'Employees.jsx provides direct link copy box');
 

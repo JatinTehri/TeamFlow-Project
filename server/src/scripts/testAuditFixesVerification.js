@@ -25,12 +25,10 @@ const mongoose = require('mongoose');
 const mailer = require('../services/mailer');
 const cloudinaryStorage = require('../services/cloudinaryStorage');
 const sentEmails = [];
-mailer.setMockResendClient({
-  emails: {
-    send: async (payload) => {
-      sentEmails.push(payload);
-      return { data: { id: `mock_${sentEmails.length}` }, error: null };
-    },
+mailer.setMockSmtpTransporter({
+  sendMail: async (payload) => {
+    sentEmails.push(payload);
+    return { messageId: `<mock_smtp_${sentEmails.length}@gmail.com>`, accepted: [payload.to], rejected: [] };
   },
 });
 

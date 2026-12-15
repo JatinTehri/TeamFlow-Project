@@ -37,10 +37,12 @@ const { uploadDir, avatarUploadDir } = require('../middleware/uploadMiddleware')
 const cloudinaryStorage = require('../services/cloudinaryStorage');
 const mailer = require('../services/mailer');
 
-mailer.setMockResendClient({
-  emails: {
-    send: async () => ({ data: { id: 'mock_cloud_mail_1' }, error: null }),
-  },
+mailer.setMockSmtpTransporter({
+  sendMail: async (payload) => ({
+    messageId: '<mock_cloud_mail_1@gmail.com>',
+    accepted: [payload.to],
+    rejected: [],
+  }),
 });
 
 let passed = 0;

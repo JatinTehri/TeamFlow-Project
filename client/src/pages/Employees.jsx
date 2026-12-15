@@ -1106,13 +1106,13 @@ function Employees() {
                       <svg className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                       </svg>
-                      <span>Invitation Email Sent via Resend</span>
+                      <span>Invitation Email Sent via SMTP</span>
                     </div>
                     <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                       The recipient will receive an invitation email with a secure join link (valid for 7 days).
                       {lastCreatedInvite.emailDelivery?.messageId && (
                         <span className="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                          Resend ID: {lastCreatedInvite.emailDelivery.messageId}
+                          Message ID: {lastCreatedInvite.emailDelivery.messageId}
                         </span>
                       )}
                     </p>
@@ -1126,7 +1126,7 @@ function Employees() {
                       <span>Development Simulation Mode</span>
                     </div>
                     <p className="mt-1 text-[11px] text-blue-700 dark:text-blue-300">
-                      Resend is not configured or in development simulation. The token was generated and logged to the server console.
+                      SMTP is not configured or in development simulation. The token was generated and logged to the server console.
                     </p>
                   </div>
                 ) : (

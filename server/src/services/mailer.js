@@ -1,5 +1,5 @@
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
-const { Resend } = require('resend');
 const { getClientUrl, buildInvitationUrl } = require('../config/env');
 
 /**
@@ -18,75 +18,66 @@ const escapeHtml = (value) => {
 /**
  * mailer.js
  * ─────────
- * Email notification service for TeamFlow.
+ * Email notification service for TeamFlow powered by Nodemailer + SMTP (Gmail SMTP in production).
  * Handles task assignment alerts and workspace invitation emails.
  *
- * Delivery Priority:
- * 1. Resend when RESEND_API_KEY is configured.
- * 2. SMTP / Nodemailer when SMTP credentials (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS) are configured.
- * 3. Development console simulation fallback when neither provider is configured.
+ * Delivery Behavior:
+ * 1. SMTP / Nodemailer when SMTP credentials (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS) are configured.
+ * 2. Development console simulation fallback when SMTP is not configured.
  *
  * Rules:
  * - Non-blocking: failures never break or roll back business transactions (e.g. invitation creation).
- * - Security: API keys and raw authentication tokens are never leaked to logs.
+ * - Security: SMTP credentials and raw invitation tokens are never leaked to logs.
  * - Consistent return structure across all delivery channels.
  */
 
-// Track cached client instances to avoid repeated instantiation overhead
-let resendInstance = null;
-let lastResendKey = null;
+// Cached Nodemailer transporter instance to reuse connections cleanly
 let smtpTransporter = null;
-let lastSmtpConfig = null;
+let lastSmtpSignature = null;
 
-// Mock hooks for deterministic automated testing
-let mockResendClient = null;
+// Mock hook for deterministic automated testing
 let mockSmtpTransporter = null;
 
 /**
- * Check if Resend email service is configured
+ * Parses current SMTP environment configuration cleanly.
  */
-const isResendConfigured = () => {
-  return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim());
+const getSmtpConfig = () => {
+  const host = (process.env.SMTP_HOST || '').trim();
+  const port = Number(process.env.SMTP_PORT);
+  const hasExplicitSecure =
+    process.env.SMTP_SECURE !== undefined && String(process.env.SMTP_SECURE).trim() !== '';
+  const secure = hasExplicitSecure
+    ? String(process.env.SMTP_SECURE).trim().toLowerCase() === 'true'
+    : port === 465;
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = process.env.SMTP_PASS || '';
+
+  return { host, port, secure, user, pass };
 };
 
 /**
- * Check if SMTP credentials are provided
+ * Check if SMTP credentials are configured.
  */
 const isSmtpConfigured = () => {
-  return Boolean(
-    process.env.SMTP_HOST &&
-    process.env.SMTP_PORT &&
-    process.env.SMTP_USER &&
-    process.env.SMTP_PASS
-  );
+  const { host, port, user, pass } = getSmtpConfig();
+  return Boolean(host && Number.isFinite(port) && port > 0 && user && pass);
 };
 
 /**
- * Get or initialize Resend client instance
+ * Resolve sender identity from EMAIL_FROM / SMTP_FROM / SMTP_USER.
  */
-const getResendClient = () => {
-  if (mockResendClient) {
-    return mockResendClient;
-  }
-  const apiKey = process.env.RESEND_API_KEY ? process.env.RESEND_API_KEY.trim() : '';
-  if (!apiKey) return null;
+const getFromAddress = () => {
+  const explicitFrom = (process.env.EMAIL_FROM || process.env.SMTP_FROM || '').trim();
+  if (explicitFrom) return explicitFrom;
 
-  if (resendInstance && lastResendKey === apiKey) {
-    return resendInstance;
-  }
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  if (smtpUser) return `TeamFlow <${smtpUser}>`;
 
-  try {
-    resendInstance = new Resend(apiKey);
-    lastResendKey = apiKey;
-    return resendInstance;
-  } catch (err) {
-    console.error('[Mailer] Could not initialize Resend client:', err.message);
-    return null;
-  }
+  return 'TeamFlow <no-reply@teamflow.local>';
 };
 
 /**
- * Get or initialize SMTP transporter
+ * Get or initialize reusable Nodemailer SMTP transporter.
  */
 const getSmtpTransporter = () => {
   if (mockSmtpTransporter) {
@@ -94,53 +85,68 @@ const getSmtpTransporter = () => {
   }
   if (!isSmtpConfigured()) return null;
 
-  const configSignature = `${process.env.SMTP_HOST}:${process.env.SMTP_PORT}:${process.env.SMTP_USER}`;
-  if (smtpTransporter && lastSmtpConfig === configSignature) {
+  const { host, port, secure, user, pass } = getSmtpConfig();
+  const passHash = crypto.createHash('sha256').update(pass).digest('hex');
+  const configSignature = `${host}:${port}:${secure}:${user}:${passHash}`;
+
+  if (smtpTransporter && lastSmtpSignature === configSignature) {
     return smtpTransporter;
   }
 
   try {
     smtpTransporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT) || 587,
-      secure: Number(process.env.SMTP_PORT) === 465,
+      host,
+      port,
+      secure,
       auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
+        user,
+        pass,
       },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
     });
-    lastSmtpConfig = configSignature;
+    lastSmtpSignature = configSignature;
     return smtpTransporter;
   } catch (err) {
-    console.warn('[Mailer] Could not initialize SMTP transporter:', err.message);
+    console.error('[Mailer] Could not initialize SMTP transporter:', err.message);
     return null;
   }
 };
 
 /**
- * Set mock Resend client for unit testing
+ * Verify SMTP server connectivity & authentication without sending an email.
  */
-const setMockResendClient = (mockClient) => {
-  mockResendClient = mockClient;
-  if (!mockClient) {
-    resendInstance = null;
-    lastResendKey = null;
+const verifySmtpConnection = async () => {
+  const transporter = getSmtpTransporter();
+  if (!transporter) {
+    return { verified: false, reason: 'SMTP_NOT_CONFIGURED' };
+  }
+  if (typeof transporter.verify !== 'function') {
+    return { verified: true };
+  }
+  try {
+    await transporter.verify();
+    return { verified: true };
+  } catch (err) {
+    console.error('[Mailer] SMTP verification failed:', err.message);
+    return { verified: false, reason: err.message };
   }
 };
 
 /**
- * Set mock SMTP transporter for unit testing
+ * Set mock SMTP transporter for unit & integration testing.
  */
 const setMockSmtpTransporter = (mockTransporter) => {
   mockSmtpTransporter = mockTransporter;
   if (!mockTransporter) {
     smtpTransporter = null;
-    lastSmtpConfig = null;
+    lastSmtpSignature = null;
   }
 };
 
 /**
- * Send an email message using priority delivery (Resend -> SMTP -> Dev Simulation).
+ * Send an email message via Nodemailer SMTP (or dev console simulation when unconfigured).
  *
  * @param {Object} options
  * @param {string|string[]} options.to - Recipient email address(es)
@@ -150,103 +156,89 @@ const setMockSmtpTransporter = (mockTransporter) => {
  * @returns {Promise<{ sent: boolean, reason?: string, messageId?: string, deliveryStatus: string, provider: string }>}
  */
 const sendMail = async ({ to, subject, text, html }) => {
-  // PRIORITY 1: Resend (when RESEND_API_KEY is configured or mock client is provided)
-  if (isResendConfigured() || mockResendClient) {
-    const resend = getResendClient();
-    const from = process.env.RESEND_FROM || process.env.EMAIL_FROM || 'TeamFlow <onboarding@resend.dev>';
-
-    if (resend) {
-      try {
-        const payload = {
-          from,
-          to: Array.isArray(to) ? to : [to],
-          subject,
-          text,
-          html: html || (text ? text.replace(/\n/g, '<br />') : undefined),
-        };
-
-        const response = await resend.emails.send(payload);
-        const { data, error } = response || {};
-
-        if (error) {
-          console.error(`[Mailer] Resend API error sending email to ${to}:`, error.message || error);
-          return {
-            sent: false,
-            reason: error.message || 'Resend API error',
-            deliveryStatus: 'failed',
-            provider: 'resend',
-          };
-        }
-
-        const messageId = data?.id || 'unknown';
-        console.log(`[Mailer] Email accepted by Resend provider for ${to} (MessageId: ${messageId})`);
-        return {
-          sent: true,
-          messageId,
-          deliveryStatus: 'accepted_by_provider',
-          provider: 'resend',
-        };
-      } catch (err) {
-        console.error(`[Mailer] Resend request exception for ${to}:`, err.message);
-        return {
-          sent: false,
-          reason: err.message,
-          deliveryStatus: 'failed',
-          provider: 'resend',
-        };
-      }
-    }
-  }
-
-  // PRIORITY 2: SMTP / Nodemailer (when SMTP configuration exists or mock transporter is provided)
+  // 1. SMTP / Nodemailer (when SMTP configuration exists or mock transporter is provided)
   if (isSmtpConfigured() || mockSmtpTransporter) {
     const transporter = getSmtpTransporter();
-    const from = process.env.SMTP_FROM || 'TeamFlow <notifications@teamflow.io>';
+    const from = getFromAddress();
 
-    if (transporter) {
-      try {
-        const info = await transporter.sendMail({
-          from,
-          to,
-          subject,
-          text,
-          html: html || (text ? text.replace(/\n/g, '<br />') : undefined),
-        });
+    if (!transporter) {
+      return {
+        sent: false,
+        reason: 'Could not initialize SMTP transporter.',
+        deliveryStatus: 'failed',
+        provider: 'smtp',
+      };
+    }
 
-        console.log(`[Mailer] Email sent successfully via SMTP to ${to} (MessageId: ${info.messageId})`);
-        return {
-          sent: true,
-          messageId: info.messageId,
-          deliveryStatus: 'delivered',
-          provider: 'smtp',
-        };
-      } catch (error) {
-        console.error(`[Mailer] Failed to send email via SMTP to ${to}:`, error.message);
+    try {
+      const info = await transporter.sendMail({
+        from,
+        to,
+        subject,
+        text,
+        html: html || (text ? text.replace(/\n/g, '<br />') : undefined),
+      });
+
+      const rejectedList = Array.isArray(info?.rejected) ? info.rejected : [];
+      const acceptedList = Array.isArray(info?.accepted) ? info.accepted : [];
+
+      if (rejectedList.length > 0 && acceptedList.length === 0) {
+        console.error(`[Mailer] SMTP server rejected recipient ${to}`);
         return {
           sent: false,
-          reason: error.message,
+          reason: 'Recipient email address was rejected by the SMTP server.',
           deliveryStatus: 'failed',
           provider: 'smtp',
         };
       }
+
+      if (!info?.messageId) {
+        console.error(`[Mailer] SMTP server returned no messageId for ${to}`);
+        return {
+          sent: false,
+          reason: 'SMTP server did not confirm message acceptance.',
+          deliveryStatus: 'failed',
+          provider: 'smtp',
+        };
+      }
+
+      console.log(`[Mailer] Email accepted by SMTP for ${to} (MessageId: ${info.messageId})`);
+      return {
+        sent: true,
+        messageId: info.messageId,
+        deliveryStatus: 'accepted_by_smtp',
+        provider: 'smtp',
+      };
+    } catch (error) {
+      const codeSuffix = error?.code ? ` (${error.code})` : '';
+      console.error(`[Mailer] Failed to send email via SMTP to ${to}${codeSuffix}:`, error.message);
+      return {
+        sent: false,
+        reason: error.message || 'SMTP delivery failed',
+        deliveryStatus: 'failed',
+        provider: 'smtp',
+      };
     }
   }
 
-  // PRIORITY 3: Development Console Simulation Fallback
-  const fallbackFrom = process.env.RESEND_FROM || process.env.EMAIL_FROM || process.env.SMTP_FROM || 'TeamFlow <onboarding@resend.dev>';
+  // 2. Development Console Simulation Fallback (when SMTP credentials are absent)
+  const fallbackFrom = getFromAddress();
+  const safeConsoleBody = typeof text === 'string'
+    ? text.replace(/(\/invite\/)[a-zA-Z0-9_-]+/g, '$1[REDACTED_TOKEN]')
+    : '';
 
   console.log('\n--------------------------------------------------------------');
-  console.log('📨 [TeamFlow Mailer (Dev Mode - Delivery Not Attempted)]');
+  console.log('📨 [TeamFlow Mailer (Dev Mode - SMTP Not Configured)]');
   console.log(`To:      ${to}`);
   console.log(`From:    ${fallbackFrom}`);
   console.log(`Subject: ${subject}`);
   console.log('Body:');
-  console.log(text);
+  console.log(safeConsoleBody);
   console.log('--------------------------------------------------------------\n');
 
   return {
     sent: false,
-    reason: 'PROVIDERS_NOT_CONFIGURED',
+    reason: 'SMTP_NOT_CONFIGURED',
     deliveryStatus: 'simulated_dev_log',
     provider: 'simulated',
   };
@@ -428,9 +420,10 @@ module.exports = {
   sendMail,
   sendTaskAssignmentEmail,
   sendInvitationEmail,
-  isResendConfigured,
   isSmtpConfigured,
-  getResendClient,
-  setMockResendClient,
+  getSmtpConfig,
+  getSmtpTransporter,
+  verifySmtpConnection,
+  getFromAddress,
   setMockSmtpTransporter,
 };

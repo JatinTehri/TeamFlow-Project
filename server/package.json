@@ -11,7 +11,7 @@
     "test:phase3": "node src/scripts/testPhase3.js",
     "test:phase4": "node src/scripts/testPhase4.js",
     "test:phase5": "node src/scripts/testPhase5.js",
-    "test:resend": "node src/scripts/testResendIntegration.js",
+    "test:email": "node src/scripts/testSmtpEmailIntegration.js",
     "test:phase6": "node src/scripts/testPhase6.js",
     "test:invitations": "node src/scripts/testEmailInvitationSystem.js",
     "test:cloudinary": "node src/scripts/testCloudinaryIntegration.js",
@@ -43,8 +43,7 @@
     "mongoose": "^8.9.5",
     "morgan": "^1.12.1",
     "multer": "^2.5.0",
-    "nodemailer": "^10.2.1",
-    "resend": "^6.39.0"
+    "nodemailer": "^10.2.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"
