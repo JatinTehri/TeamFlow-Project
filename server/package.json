@@ -14,6 +14,7 @@
     "test:resend": "node src/scripts/testResendIntegration.js",
     "test:phase6": "node src/scripts/testPhase6.js",
     "test:invitations": "node src/scripts/testEmailInvitationSystem.js",
+    "test:cloudinary": "node src/scripts/testCloudinaryIntegration.js",
     "test:limits": "node src/scripts/testPlanLimits.js",
     "test:employees": "node src/scripts/testEmployeeManagement.js",
     "test:requirements": "node src/scripts/testNewRequirements.js",
@@ -31,6 +32,7 @@
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.12.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

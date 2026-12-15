@@ -903,20 +903,28 @@ const getProjectProgress = async (req, res, next) => {
 
 const fs = require('fs');
 const path = require('path');
+const { Readable } = require('stream');
 const { uploadDir } = require('../middleware/uploadMiddleware');
+const {
+  uploadTaskAttachmentBuffer,
+  deleteCloudinaryAssets,
+  cleanupAttachmentFiles,
+  fetchCloudinaryAsset,
+} = require('../services/cloudinaryStorage');
 
 /**
  * POST /api/tasks/:taskId/attachments
  * -----------------------------------
- * Uploads one or multiple files as attachments to a task.
+ * Uploads one or multiple files as attachments to a task via Cloudinary.
  * Rules:
  * - User must belong to the organisation owning the task.
- * - Files are written to disk with secure random filenames.
+ * - Files are streamed from Multer memory buffers to Cloudinary (`teamflow/task-attachments`).
  * - Metadata is pushed to task.attachments in MongoDB.
- * - If a database error occurs, uploaded files on disk are safely rolled back/cleaned up.
+ * - If any upload or database error occurs, newly uploaded Cloudinary assets are rolled back.
  */
 const uploadTaskAttachments = async (req, res, next) => {
   const uploadedFiles = req.files || (req.file ? [req.file] : []);
+  const uploadedCloudinaryAssets = [];
 
   try {
     const { taskId } = req.params;
@@ -930,41 +938,50 @@ const uploadTaskAttachments = async (req, res, next) => {
 
     const task = await Task.findById(taskId);
     if (!task) {
-      // Clean up uploaded files since task doesn't exist
-      for (const file of uploadedFiles) {
-        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-      }
       return res.status(404).json({
         success: false,
         error: { message: 'Task not found.' },
       });
     }
 
-    // Verify user belongs to task's organisation
+    // Verify user belongs to task's organisation before uploading to cloud storage
     const membership = await Membership.findOne({
       orgId: task.orgId,
       userId: req.user._id,
     });
 
     if (!membership) {
-      for (const file of uploadedFiles) {
-        if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
-      }
       return res.status(403).json({
         success: false,
         error: { message: 'Access denied. You do not belong to the organisation that owns this task.' },
       });
     }
 
-    // Create attachment metadata records
-    const newAttachments = uploadedFiles.map((file) => ({
-      originalName: file.originalname,
-      storedName: file.filename,
-      mimeType: file.mimetype,
-      size: file.size,
-      uploadedBy: req.user._id,
-      uploadedAt: new Date(),
-    }));
+    // Upload buffers to Cloudinary and track assets for rollback safety
+    const newAttachments = [];
+    for (const file of uploadedFiles) {
+      const uploaded = await uploadTaskAttachmentBuffer({
+        buffer: file.buffer,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+      });
+
+      uploadedCloudinaryAssets.push({
+        publicId: uploaded.publicId,
+        resourceType: uploaded.resourceType,
+      });
+
+      newAttachments.push({
+        originalName: file.originalname,
+        cloudinaryUrl: uploaded.url,
+        cloudinaryPublicId: uploaded.publicId,
+        cloudinaryResourceType: uploaded.resourceType,
+        mimeType: file.mimetype,
+        size: file.size,
+        uploadedBy: req.user._id,
+        uploadedAt: new Date(),
+      });
+    }
 
     task.attachments.push(...newAttachments);
     await task.save();
@@ -994,15 +1011,9 @@ const uploadTaskAttachments = async (req, res, next) => {
       attachments: updatedTask.attachments,
     });
   } catch (error) {
-    // Rollback uploaded files on disk in case of database or runtime error
-    for (const file of uploadedFiles) {
-      if (file.path && fs.existsSync(file.path)) {
-        try {
-          fs.unlinkSync(file.path);
-        } catch (cleanupErr) {
-          console.warn('[Cleanup Error] Could not delete file:', file.path);
-        }
-      }
+    // Rollback any Cloudinary uploads completed before the failure
+    if (uploadedCloudinaryAssets.length > 0) {
+      await deleteCloudinaryAssets(uploadedCloudinaryAssets);
     }
     next(error);
   }
@@ -1011,11 +1022,11 @@ const uploadTaskAttachments = async (req, res, next) => {
 /**
  * GET /api/tasks/:taskId/attachments/:attachmentId
  * ------------------------------------------------
- * Serves an attachment file for viewing or downloading.
+ * Serves an attachment file (Cloudinary or legacy local disk) for inline viewing or download.
  * Rules:
  * - User must belong to the organisation.
- * - Prevents path traversal using strict basename resolution.
- * - Sets safe Content-Disposition and MIME headers.
+ * - Prevents path traversal for legacy local files using strict basename resolution.
+ * - Sets safe Content-Disposition, Content-Type, and nosniff headers.
  */
 const downloadTaskAttachment = async (req, res, next) => {
   try {
@@ -1051,7 +1062,48 @@ const downloadTaskAttachment = async (req, res, next) => {
       });
     }
 
-    // Secure path resolution: ensure it stays within uploadDir
+    // Query param ?download=true forces download, otherwise preview/inline
+    const isDownload = req.query.download === 'true';
+    const disposition = isDownload ? 'attachment' : 'inline';
+    const safeContentType = attachment.mimeType || 'application/octet-stream';
+    const safeDisposition = `${disposition}; filename="${encodeURIComponent(attachment.originalName)}"`;
+
+    // 1. Cloudinary-backed attachment: stream server-side to preserve auth, filename, and disposition
+    if (attachment.cloudinaryUrl) {
+      const upstream = await fetchCloudinaryAsset(attachment.cloudinaryUrl);
+
+      res.setHeader('Content-Type', safeContentType);
+      res.setHeader('Content-Disposition', safeDisposition);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (upstream.body && typeof upstream.body.getReader === 'function') {
+        const nodeStream = Readable.fromWeb(upstream.body);
+        nodeStream.on('error', (streamErr) => {
+          console.error('[Attachment Stream Error]', streamErr.message);
+          if (!res.headersSent) {
+            res.status(502).json({
+              success: false,
+              error: { message: 'Error streaming attachment file.' },
+            });
+          } else {
+            res.end();
+          }
+        });
+        return nodeStream.pipe(res);
+      }
+
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      return res.status(200).send(buf);
+    }
+
+    // 2. Legacy local-disk attachment fallback with traversal protection
+    if (!attachment.storedName) {
+      return res.status(404).json({
+        success: false,
+        error: { message: 'Attachment storage reference not found.' },
+      });
+    }
+
     const safeFilename = path.basename(attachment.storedName);
     const filePath = path.join(uploadDir, safeFilename);
 
@@ -1062,15 +1114,8 @@ const downloadTaskAttachment = async (req, res, next) => {
       });
     }
 
-    // Query param ?download=true forces download, otherwise preview/inline
-    const isDownload = req.query.download === 'true';
-    const disposition = isDownload ? 'attachment' : 'inline';
-
-    res.setHeader('Content-Type', attachment.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `${disposition}; filename="${encodeURIComponent(attachment.originalName)}"`
-    );
+    res.setHeader('Content-Type', safeContentType);
+    res.setHeader('Content-Disposition', safeDisposition);
     res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const readStream = fs.createReadStream(filePath);
@@ -1083,10 +1128,11 @@ const downloadTaskAttachment = async (req, res, next) => {
 /**
  * DELETE /api/tasks/:taskId/attachments/:attachmentId
  * ---------------------------------------------------
- * Removes an attachment from MongoDB and deletes the physical file from disk.
+ * Removes an attachment from MongoDB and deletes its asset from Cloudinary or legacy local disk.
  * Rules:
  * - User must belong to organisation.
- * - Only the uploader, task manager, or organisation admin/owner may delete attachments.
+ * - Only the uploader or organisation admin/owner may delete attachments.
+ * - Always deletes using DB-stored publicId/storedName, never client input.
  */
 const deleteTaskAttachment = async (req, res, next) => {
   try {
@@ -1132,20 +1178,12 @@ const deleteTaskAttachment = async (req, res, next) => {
       });
     }
 
-    // Delete file from disk safely
-    const safeFilename = path.basename(attachment.storedName);
-    const filePath = path.join(uploadDir, safeFilename);
+    const deletedOriginalName = attachment.originalName;
 
-    if (fs.existsSync(filePath)) {
-      try {
-        fs.unlinkSync(filePath);
-      } catch (fsErr) {
-        console.warn('[Attachment Delete Warning] Could not delete file from disk:', fsErr.message);
-      }
-    }
+    // Delete stored asset safely (Cloudinary and/or legacy disk)
+    await cleanupAttachmentFiles([attachment], uploadDir);
 
     // Remove subdocument from MongoDB
-    const deletedOriginalName = attachment.originalName;
     task.attachments.pull(attachmentId);
     await task.save();
 
@@ -1223,24 +1261,11 @@ const deleteTask = async (req, res, next) => {
       });
     }
 
-    // Safely remove any attachments on disk
-    let deletedFilesCount = 0;
-    if (Array.isArray(task.attachments) && task.attachments.length > 0) {
-      for (const att of task.attachments) {
-        if (att.storedName) {
-          const safeFilename = path.basename(att.storedName);
-          const filePath = path.join(uploadDir, safeFilename);
-          if (fs.existsSync(filePath)) {
-            try {
-              fs.unlinkSync(filePath);
-              deletedFilesCount++;
-            } catch (fsErr) {
-              console.warn('[Task Delete Warning] Could not delete attachment file:', fsErr.message);
-            }
-          }
-        }
-      }
-    }
+    // Safely remove any attachments from Cloudinary and/or legacy local disk
+    const { deletedCount: deletedFilesCount } = await cleanupAttachmentFiles(
+      task.attachments,
+      uploadDir
+    );
 
     // Delete task and associated comments from MongoDB
     await Comment.deleteMany({ task: task._id });

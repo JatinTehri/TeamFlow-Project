@@ -66,7 +66,7 @@ const taskSchema = new mongoose.Schema(
       ref: 'User',
       required: [true, 'Creator user ID is required'],
     },
-    // Phase 4: Task File Attachments (Metadata only, binaries stored on disk)
+    // Task File Attachments (Cloudinary-backed for new uploads, storedName retained for legacy records)
     attachments: [
       {
         originalName: {
@@ -76,8 +76,23 @@ const taskSchema = new mongoose.Schema(
         },
         storedName: {
           type: String,
-          required: true,
-          unique: false,
+          required: false,
+          default: '',
+        },
+        cloudinaryUrl: {
+          type: String,
+          trim: true,
+          default: '',
+        },
+        cloudinaryPublicId: {
+          type: String,
+          trim: true,
+          default: '',
+        },
+        cloudinaryResourceType: {
+          type: String,
+          enum: ['image', 'raw', 'video', 'auto', ''],
+          default: '',
         },
         mimeType: {
           type: String,

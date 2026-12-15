@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const { User, Organisation, Membership } = require('../models');
 const { avatarUploadDir } = require('../middleware/uploadMiddleware');
+const { uploadAvatarBuffer, deleteCloudinaryAsset } = require('../services/cloudinaryStorage');
 
 // Helper to sign JWT tokens
 const generateToken = (userId) => {
@@ -461,30 +462,76 @@ const logout = (req, res) => {
 };
 
 /**
+ * Safely deletes a previously stored avatar (Cloudinary or legacy local disk)
+ * after the replacement or removal has persisted in MongoDB.
+ */
+const cleanupPreviousAvatar = async (oldAvatar, oldAvatarPublicId, excludePublicId = '') => {
+  if (oldAvatarPublicId && oldAvatarPublicId !== excludePublicId) {
+    await deleteCloudinaryAsset(oldAvatarPublicId, 'image');
+  }
+
+  if (oldAvatar && typeof oldAvatar === 'string' && oldAvatar.startsWith('/api/auth/avatar/')) {
+    const legacyFilename = path.basename(oldAvatar);
+    const legacyPath = path.join(avatarUploadDir, legacyFilename);
+    try {
+      if (fs.existsSync(legacyPath)) {
+        fs.unlinkSync(legacyPath);
+      }
+    } catch (err) {
+      console.warn('[Avatar Cleanup Warning] Could not remove legacy local avatar:', err.message);
+    }
+  }
+};
+
+/**
  * POST /api/auth/avatar
  * ---------------------
- * Uploads user profile avatar and updates user document.
+ * Uploads user profile avatar to Cloudinary (teamflow/avatars) and updates user document.
  */
 const uploadUserAvatar = async (req, res, next) => {
+  let uploadedAvatar = null;
   try {
-    if (!req.file) {
+    if (!req.file || !req.file.buffer) {
       return res.status(400).json({
         success: false,
         error: { message: 'Please provide an image file to upload.' },
       });
     }
 
-    const avatarUrl = `/api/auth/avatar/${req.file.filename}`;
+    const existingUser = await User.findById(req.user._id).select('avatar avatarPublicId');
+    if (!existingUser) {
+      return res.status(404).json({
+        success: false,
+        error: { message: 'User not found.' },
+      });
+    }
+
+    uploadedAvatar = await uploadAvatarBuffer({
+      buffer: req.file.buffer,
+      originalName: req.file.originalname,
+      mimeType: req.file.mimetype,
+    });
+
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { avatar: avatarUrl },
+      {
+        avatar: uploadedAvatar.url,
+        avatarPublicId: uploadedAvatar.publicId,
+      },
       { new: true }
     ).select('-passwordHash');
+
+    // Clean up previous avatar only after the new one is safely saved in MongoDB
+    await cleanupPreviousAvatar(
+      existingUser.avatar,
+      existingUser.avatarPublicId,
+      uploadedAvatar.publicId
+    );
 
     res.status(200).json({
       success: true,
       message: 'Profile picture updated successfully.',
-      avatar: avatarUrl,
+      avatar: user.avatar,
       user: {
         id: user._id,
         _id: user._id,
@@ -495,6 +542,9 @@ const uploadUserAvatar = async (req, res, next) => {
       },
     });
   } catch (error) {
+    if (uploadedAvatar?.publicId) {
+      await deleteCloudinaryAsset(uploadedAvatar.publicId, 'image');
+    }
     next(error);
   }
 };
@@ -556,11 +606,23 @@ const updateProfile = async (req, res, next) => {
       updates.name = name.trim();
     }
 
+    let previousAvatar = null;
     if (avatar !== undefined) {
-      updates.avatar = typeof avatar === 'string' ? avatar.trim() : '';
+      const cleanAvatar = typeof avatar === 'string' ? avatar.trim() : '';
+      if (cleanAvatar === '') {
+        previousAvatar = await User.findById(req.user._id).select('avatar avatarPublicId');
+        updates.avatar = '';
+        updates.avatarPublicId = '';
+      } else {
+        updates.avatar = cleanAvatar;
+      }
     }
 
     const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true }).select('-passwordHash');
+
+    if (previousAvatar) {
+      await cleanupPreviousAvatar(previousAvatar.avatar, previousAvatar.avatarPublicId);
+    }
 
     res.status(200).json({
       success: true,

@@ -18,10 +18,12 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { Writable } = require('stream');
 require('dotenv').config();
 const mongoose = require('mongoose');
 
 const mailer = require('../services/mailer');
+const cloudinaryStorage = require('../services/cloudinaryStorage');
 const sentEmails = [];
 mailer.setMockResendClient({
   emails: {
@@ -31,6 +33,40 @@ mailer.setMockResendClient({
     },
   },
 });
+
+const mockCloudAssets = new Map();
+let auditCloudSeq = 0;
+cloudinaryStorage.setMockCloudinaryClient(
+  {
+    uploader: {
+      upload_stream: (options, cb) => {
+        const chunks = [];
+        return new Writable({
+          write(c, _e, n) { chunks.push(c); n(); },
+          final(done) {
+            const buffer = Buffer.concat(chunks);
+            const pubId = `${options.folder || 'teamflow'}/${options.public_id || `audit_${++auditCloudSeq}`}`;
+            const rt = options.resource_type || 'raw';
+            const url = `https://res.cloudinary.com/audit-cloud/${rt}/upload/v1/${pubId}`;
+            mockCloudAssets.set(pubId, { buffer, url });
+            cb(null, { secure_url: url, public_id: pubId, resource_type: rt, bytes: buffer.length });
+            done();
+          },
+        });
+      },
+      destroy: async (publicId) => {
+        const ok = mockCloudAssets.delete(publicId);
+        return { result: ok ? 'ok' : 'not found' };
+      },
+    },
+  },
+  async (assetUrl) => {
+    for (const item of mockCloudAssets.values()) {
+      if (item.url === assetUrl) return { ok: true, status: 200, arrayBuffer: async () => item.buffer };
+    }
+    return { ok: false, status: 404, arrayBuffer: async () => Buffer.alloc(0) };
+  }
+);
 
 const app = require('../app');
 const { User, Organisation, Membership, Project, Task, Comment, ActivityLog, Notification } = require('../models');
@@ -203,10 +239,8 @@ async function run() {
       { Authorization: `Bearer ${tokA}` }
     );
     assert(attUp.status === 201, 'Attachment uploaded to project task');
-    const attStoredName = attUp.data.attachments[0].storedName;
-    const attPath = path.join(__dirname, '../../uploads/task-attachments', attStoredName);
-    createdFiles.push(attPath);
-    assert(fs.existsSync(attPath), 'Attachment file exists on disk before project delete');
+    const attPublicId = attUp.data.attachments[0].cloudinaryPublicId;
+    assert(Boolean(attPublicId) && mockCloudAssets.has(attPublicId), 'Attachment asset exists in mock Cloudinary store before project delete');
 
     await request(
       baseUrl,
@@ -222,7 +256,7 @@ async function run() {
     assert(delProj.status === 200, 'DELETE /api/projects/:projectId succeeds with 200 (no 500 ReferenceError)');
     assert((await Task.countDocuments({ projectId: projHoldId })) === 0, 'Project tasks deleted');
     assert((await Comment.countDocuments({ project: projHoldId })) === 0, 'Project comments cascaded and deleted');
-    assert(!fs.existsSync(attPath), 'Project task attachment file deleted from disk');
+    assert(!mockCloudAssets.has(attPublicId), 'Project task Cloudinary attachment deleted cleanly');
 
     // 4. Task priority validation, overdue+status combination, deleteTask comment cleanup, MyTasks x-org-id isolation
     console.log('\n[Test 4] Task filters, MyTasks x-org-id scoping & deleteTask cascade...');

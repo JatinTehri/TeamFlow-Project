@@ -23,11 +23,52 @@ const dotenv = require('dotenv');
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
 const http = require('http');
-const fs = require('fs');
+const { Writable } = require('stream');
 const connectDB = require('../config/db');
 const app = require('../app');
 const { User, Organisation, Membership, Project, Task } = require('../models');
-const { uploadDir } = require('../middleware/uploadMiddleware');
+const cloudinaryStorage = require('../services/cloudinaryStorage');
+
+// In-memory mock Cloudinary store so tests never hit external network or require credentials
+const mockCloudStore = new Map();
+let cloudSeq = 0;
+cloudinaryStorage.setMockCloudinaryClient(
+  {
+    uploader: {
+      upload_stream: (options, cb) => {
+        const chunks = [];
+        return new Writable({
+          write(chunk, _enc, next) {
+            chunks.push(chunk);
+            next();
+          },
+          final(done) {
+            const buffer = Buffer.concat(chunks);
+            const folder = options.folder || 'teamflow/task-attachments';
+            const pubId = `${folder}/${options.public_id || `att_${++cloudSeq}`}`;
+            const resourceType = options.resource_type || 'raw';
+            const secureUrl = `https://res.cloudinary.com/test-cloud/${resourceType}/upload/v1/${pubId}`;
+            mockCloudStore.set(pubId, { buffer, resourceType, secureUrl });
+            cb(null, { secure_url: secureUrl, public_id: pubId, resource_type: resourceType, bytes: buffer.length });
+            done();
+          },
+        });
+      },
+      destroy: async (publicId) => {
+        const existed = mockCloudStore.delete(publicId);
+        return { result: existed ? 'ok' : 'not found' };
+      },
+    },
+  },
+  async (assetUrl) => {
+    for (const item of mockCloudStore.values()) {
+      if (item.secureUrl === assetUrl) {
+        return { ok: true, status: 200, arrayBuffer: async () => item.buffer };
+      }
+    }
+    return { ok: false, status: 404, arrayBuffer: async () => Buffer.alloc(0) };
+  }
+);
 
 let server;
 let baseUrl;
@@ -183,15 +224,20 @@ const runPhase4Tests = async () => {
     }
 
     const attachment1 = uploadPdfRes.body.attachments[0];
-    if (attachment1.originalName !== 'project_spec.pdf' || attachment1.mimeType !== 'application/pdf') {
+    if (
+      attachment1.originalName !== 'project_spec.pdf' ||
+      attachment1.mimeType !== 'application/pdf' ||
+      !attachment1.cloudinaryUrl ||
+      !attachment1.cloudinaryPublicId ||
+      attachment1.cloudinaryResourceType !== 'raw'
+    ) {
       throw new Error(`Attachment metadata mismatch: ${JSON.stringify(attachment1)}`);
     }
 
-    const storedFilePath = path.join(uploadDir, attachment1.storedName);
-    if (!fs.existsSync(storedFilePath)) {
-      throw new Error(`File binary not found on disk at ${storedFilePath}`);
+    if (!mockCloudStore.has(attachment1.cloudinaryPublicId)) {
+      throw new Error(`File binary not found in mock Cloudinary store for ${attachment1.cloudinaryPublicId}`);
     }
-    console.log('  ✓ Upload succeeded (HTTP 201), metadata recorded, and binary stored on disk.');
+    console.log('  ✓ Upload succeeded (HTTP 201), Cloudinary metadata recorded, and asset stored in cloud storage.');
 
     // 3. Reject Unsupported File Type (.exe script)
     console.log('\n[Test 2] Testing Unsupported File Type Rejection (.exe)...');
@@ -335,11 +381,11 @@ const runPhase4Tests = async () => {
       throw new Error('Attachment metadata was not removed from Task in MongoDB');
     }
 
-    // Verify deleted from disk
-    if (fs.existsSync(storedFilePath)) {
-      throw new Error(`File binary was NOT cleaned up from disk: ${storedFilePath}`);
+    // Verify deleted from Cloudinary store
+    if (mockCloudStore.has(attachment1.cloudinaryPublicId)) {
+      throw new Error(`Asset was NOT cleaned up from Cloudinary store: ${attachment1.cloudinaryPublicId}`);
     }
-    console.log('  ✓ Attachment successfully removed from MongoDB and physical file purged from disk.');
+    console.log('  ✓ Attachment successfully removed from MongoDB and asset purged from Cloudinary.');
 
     console.log('\n================================================================');
     console.log(' [SUCCESS] All Phase 4 Task File Attachment tests PASSED!        ');

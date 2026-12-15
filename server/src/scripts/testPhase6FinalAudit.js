@@ -22,10 +22,46 @@ dotenv.config({ path: path.join(__dirname, '../../.env') });
 
 const http = require('http');
 const fs = require('fs');
+const { Writable } = require('stream');
 const connectDB = require('../config/db');
 const app = require('../app');
 const { User, Organisation, Membership, Project, Task } = require('../models');
 const { uploadDir } = require('../middleware/uploadMiddleware');
+const cloudinaryStorage = require('../services/cloudinaryStorage');
+
+const p6CloudStore = new Map();
+let p6Seq = 0;
+cloudinaryStorage.setMockCloudinaryClient(
+  {
+    uploader: {
+      upload_stream: (options, cb) => {
+        const chunks = [];
+        return new Writable({
+          write(c, _e, n) { chunks.push(c); n(); },
+          final(done) {
+            const buffer = Buffer.concat(chunks);
+            const pubId = `${options.folder || 'teamflow'}/${options.public_id || `p6_${++p6Seq}`}`;
+            const rt = options.resource_type || 'raw';
+            const url = `https://res.cloudinary.com/p6-cloud/${rt}/upload/v1/${pubId}`;
+            p6CloudStore.set(pubId, { buffer, url });
+            cb(null, { secure_url: url, public_id: pubId, resource_type: rt, bytes: buffer.length });
+            done();
+          },
+        });
+      },
+      destroy: async (publicId) => {
+        const ok = p6CloudStore.delete(publicId);
+        return { result: ok ? 'ok' : 'not found' };
+      },
+    },
+  },
+  async (assetUrl) => {
+    for (const item of p6CloudStore.values()) {
+      if (item.url === assetUrl) return { ok: true, status: 200, arrayBuffer: async () => item.buffer };
+    }
+    return { ok: false, status: 404, arrayBuffer: async () => Buffer.alloc(0) };
+  }
+);
 
 let server;
 let baseUrl;

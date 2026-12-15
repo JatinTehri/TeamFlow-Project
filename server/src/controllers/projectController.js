@@ -7,6 +7,7 @@ const { parsePagination, formatPaginatedResponse, escapeRegex } = require('../ut
 const { createNotification } = require('../services/notificationService');
 const { logActivity } = require('../services/activityLog.service');
 const { uploadDir } = require('../middleware/uploadMiddleware');
+const { cleanupAttachmentFiles } = require('../services/cloudinaryStorage');
 
 /**
  * GET /api/projects
@@ -719,25 +720,12 @@ const deleteProject = async (req, res, next) => {
       });
     }
 
-    // Find and delete all project tasks, comments & attachments
+    // Find and delete all project tasks, comments & attachments (Cloudinary + legacy local disk)
     const tasks = await Task.find({ projectId: project._id });
-    for (const t of tasks) {
-      if (Array.isArray(t.attachments)) {
-        for (const att of t.attachments) {
-          if (att.storedName) {
-            const safeFilename = path.basename(att.storedName);
-            const filePath = path.join(uploadDir, safeFilename);
-            try {
-              if (fs.existsSync(filePath)) {
-                fs.unlinkSync(filePath);
-              }
-            } catch (err) {
-              console.warn('[Project Delete] Could not delete attachment file:', err.message);
-            }
-          }
-        }
-      }
-    }
+    const allProjectAttachments = tasks.flatMap((t) =>
+      Array.isArray(t.attachments) ? t.attachments : []
+    );
+    await cleanupAttachmentFiles(allProjectAttachments, uploadDir);
 
     await Comment.deleteMany({ project: project._id });
     await Task.deleteMany({ projectId: project._id });

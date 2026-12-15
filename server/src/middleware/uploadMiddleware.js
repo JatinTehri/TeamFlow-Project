@@ -1,18 +1,20 @@
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const crypto = require('crypto');
 
-// Dedicated uploads directory outside client source tree
+// Legacy uploads directory paths retained for backwards-compatible local file serving/cleanup
 const uploadDir = path.join(__dirname, '../../uploads/task-attachments');
 const avatarUploadDir = path.join(__dirname, '../../uploads/avatars');
 
-// Ensure upload directories exist
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-if (!fs.existsSync(avatarUploadDir)) {
-  fs.mkdirSync(avatarUploadDir, { recursive: true });
+// Ensure legacy upload directories exist when filesystem is writable
+for (const dir of [uploadDir, avatarUploadDir]) {
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('[UploadMiddleware] Could not initialize local legacy directory:', err.message);
+  }
 }
 
 // Maximum file sizes
@@ -39,33 +41,9 @@ const ALLOWED_AVATAR_MIMES = new Map([
   ['.webp', ['image/webp']],
 ]);
 
-// Storage configuration with unique randomized filenames to prevent collision and path traversal
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, uploadDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const randomHash = crypto.randomBytes(16).toString('hex');
-    const timestamp = Date.now();
-    const safeFilename = `att_${timestamp}_${randomHash}${ext}`;
-    cb(null, safeFilename);
-  },
-});
-
-// Storage for avatars
-const avatarStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, avatarUploadDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const randomHash = crypto.randomBytes(16).toString('hex');
-    const timestamp = Date.now();
-    const safeFilename = `avatar_${timestamp}_${randomHash}${ext}`;
-    cb(null, safeFilename);
-  },
-});
+// In-memory storage for task attachments & avatars uploaded to Cloudinary
+const storage = multer.memoryStorage();
+const avatarStorage = multer.memoryStorage();
 
 // File filter validating both extension and MIME type
 const fileFilter = (req, file, cb) => {
