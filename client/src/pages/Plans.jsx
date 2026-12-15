@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { fetchPlansApi, fetchUsageApi } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 /**
  * Plans Page — Premium SaaS Mixed Theme
@@ -8,6 +9,7 @@ import { fetchPlansApi, fetchUsageApi } from '../services/api';
  * Explicitly states student project boundaries without pretending fake transactions occurred.
  */
 function Plans() {
+  const { activeOrgId } = useAuth();
   const [plans, setPlans] = useState([]);
   const [currentPlan, setCurrentPlan] = useState('free');
   const [usageData, setUsageData] = useState(null);
@@ -52,7 +54,7 @@ function Plans() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [activeOrgId]);
 
   const handleActionClick = (plan) => {
     if (plan.id === currentPlan) {
@@ -214,10 +216,14 @@ function Plans() {
                   <div
                     className="h-full rounded-full bg-blue-600 dark:bg-blue-500"
                     style={{
-                      width: `${Math.min(
-                        100,
-                        (usageData.usage.members.used / (usageData.usage.members.limit || 1)) * 100
-                      )}%`,
+                      width: `${
+                        usageData.usage.members.unlimited || typeof usageData.usage.members.limit !== 'number'
+                          ? 100
+                          : Math.min(
+                              100,
+                              (usageData.usage.members.used / (usageData.usage.members.limit || 1)) * 100
+                            )
+                      }%`,
                     }}
                   />
                 </div>
@@ -237,10 +243,14 @@ function Plans() {
                   <div
                     className="h-full rounded-full bg-emerald-500"
                     style={{
-                      width: `${Math.min(
-                        100,
-                        (usageData.usage.projects.used / (usageData.usage.projects.limit || 1)) * 100
-                      )}%`,
+                      width: `${
+                        usageData.usage.projects.unlimited || typeof usageData.usage.projects.limit !== 'number'
+                          ? 100
+                          : Math.min(
+                              100,
+                              (usageData.usage.projects.used / (usageData.usage.projects.limit || 1)) * 100
+                            )
+                      }%`,
                     }}
                   />
                 </div>

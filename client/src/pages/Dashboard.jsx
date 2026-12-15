@@ -78,7 +78,7 @@ function Dashboard() {
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
             {isLoggedIn
-              ? `Real-time analytics for ${auth?.organisation?.name || 'your organisation'} computed live from database.`
+              ? `Real-time analytics for ${organisation?.name || auth?.organisation?.name || 'your organisation'} computed live from database.`
               : 'Overview of company metrics, project progress, and task completion.'}
           </p>
         </div>
@@ -374,9 +374,14 @@ function Dashboard() {
                     recentProjects.map((project) => {
                       const projectId = project.id || project._id;
                       const progress = Number(project.progress ?? 0);
-                      const formattedDeadline = project.deadline
-                        ? new Date(project.deadline).toISOString().split('T')[0]
-                        : 'No deadline';
+                      const parsedDeadline =
+                        project.deadline && project.deadline !== 'No deadline'
+                          ? new Date(project.deadline)
+                          : null;
+                      const formattedDeadline =
+                        parsedDeadline && !Number.isNaN(parsedDeadline.getTime())
+                          ? parsedDeadline.toISOString().split('T')[0]
+                          : 'No deadline';
 
                       return (
                         <tr key={projectId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">

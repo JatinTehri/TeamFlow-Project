@@ -5,6 +5,7 @@ import {
   fetchNotificationsApi,
   markNotificationReadApi,
   markAllNotificationsReadApi,
+  resolveAssetUrl,
 } from '../services/api';
 import { ThemeToggle, ThemeSegmentedControl } from './ThemeToggle';
 
@@ -91,7 +92,7 @@ function Navbar({ onMenuClick }) {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/');
+    window.location.replace('/');
   };
 
   // Resolve human-readable page title
@@ -100,6 +101,7 @@ function Navbar({ onMenuClick }) {
     if (pathname.startsWith('/projects/')) return 'Project Details';
     if (pathname.startsWith('/projects')) return 'Projects';
     if (pathname.startsWith('/my-tasks')) return 'My Tasks';
+    if (pathname.startsWith('/calendar')) return 'Calendar';
     if (pathname.startsWith('/employees')) return 'Team & Employees';
     if (pathname.startsWith('/plans')) return 'Subscription Plans & Quotas';
     if (pathname.startsWith('/settings')) return 'Organisation Settings';
@@ -193,10 +195,10 @@ function Navbar({ onMenuClick }) {
       </div>
 
       {/* Right: User Context & Dropdown */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         {/* Workspace Plan Badge */}
         {organisation?.plan && (
-          <span className="hidden sm:inline-flex items-center rounded-full bg-blue-50 dark:bg-blue-950/60 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 uppercase">
+          <span className="hidden sm:inline-flex items-center whitespace-nowrap rounded-full bg-blue-50 dark:bg-blue-950/60 px-2.5 py-0.5 text-xs font-semibold text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800 uppercase">
             {organisation.plan} Plan
           </span>
         )}
@@ -347,8 +349,19 @@ function Navbar({ onMenuClick }) {
               className="flex items-center gap-2.5 rounded-xl p-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer focus:outline-hidden"
               aria-label="User profile options"
             >
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow-xs">
-                {userInitials}
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white shadow-xs overflow-hidden">
+                {user?.avatar ? (
+                  <img
+                    src={resolveAssetUrl(user.avatar)}
+                    alt={user.name || 'User'}
+                    className="h-full w-full object-cover"
+                    onError={(e) => {
+                      e.target.style.display = 'none';
+                    }}
+                  />
+                ) : (
+                  userInitials
+                )}
               </span>
               <div className="hidden sm:flex flex-col text-left">
                 <span className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">

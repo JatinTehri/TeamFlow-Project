@@ -103,8 +103,8 @@ app.get('/', (req, res) => {
 // Health check endpoint
 app.use('/healthz', healthRoutes);
 
-// Core API routes (with rate limiting on sensitive authentication & invitation flows)
-app.use('/api/auth', authRateLimiter, authRoutes);
+// Core API routes (with rate limiting on sensitive invitation & auth credential endpoints)
+app.use('/api/auth', authRoutes);
 app.use('/api/orgs', orgRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);

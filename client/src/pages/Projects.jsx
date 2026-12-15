@@ -68,14 +68,14 @@ function Projects() {
   const isFreePlan = (currentOrg?.plan || 'free') === 'free';
   const isProjectLimitReached = isFreePlan && (pagination.totalItems >= 3 || projects.length >= 3);
 
-  // Auto-open create modal if navigated from Dashboard with openCreate state
+  // Auto-open create modal if navigated from Dashboard with openCreate state (Managers/Admins/Owners only)
   useEffect(() => {
-    if (location.state?.openCreate) {
+    if (location.state?.openCreate && isManager) {
       setModalError('');
       setShowModal(true);
       window.history.replaceState({}, document.title);
     }
-  }, [location.state]);
+  }, [location.state, isManager]);
 
   // Check if routed back from ProjectDetails with deletedMessage
   useEffect(() => {
@@ -308,7 +308,7 @@ function Projects() {
           </p>
         </div>
 
-        {isLoggedIn && (
+        {isLoggedIn && isManager && (
           <button
             onClick={() => {
               setModalError('');
@@ -358,6 +358,7 @@ function Projects() {
             <option value="">All Statuses</option>
             <option value="Planning">Planning</option>
             <option value="In Progress">In Progress</option>
+            <option value="On Hold">On Hold</option>
             <option value="Completed">Completed</option>
           </select>
 

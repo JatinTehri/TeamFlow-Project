@@ -40,8 +40,9 @@ services:
       - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-7d}
       - CLIENT_URL=${CLIENT_URL:-http://localhost:5173}
     volumes:
-      # Persistent named volume for task attachments (Phase 4)
+      # Persistent named volumes for task attachments and user avatars
       - task_attachments:/app/uploads/task-attachments
+      - avatars:/app/uploads/avatars
     depends_on:
       mongodb:
         condition: service_healthy
@@ -82,6 +83,9 @@ volumes:
     driver: local
   # Persistent storage for uploaded task files
   task_attachments:
+    driver: local
+  # Persistent storage for uploaded user avatars
+  avatars:
     driver: local
 
 networks:

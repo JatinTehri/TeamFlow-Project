@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { NavLink, useNavigate, Link, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { resolveAssetUrl } from '../services/api';
 
 /**
  * Sidebar Component
@@ -94,7 +95,6 @@ const navGroups = [
 ];
 
 function Sidebar({ isOpen, onClose }) {
-  const navigate = useNavigate();
   const location = useLocation();
   const { user, organisation, organisations, activeOrgId, switchOrganisation, currentRole, isAuthenticated, logout } = useAuth();
   const [showOrgPicker, setShowOrgPicker] = useState(false);
@@ -270,8 +270,19 @@ function Sidebar({ isOpen, onClose }) {
           {isAuthenticated ? (
             <div className="flex items-center justify-between rounded-lg bg-[#1F2937]/50 dark:bg-[#111827]/60 p-2 border border-[#374151] dark:border-slate-800">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB]/20 text-xs font-bold text-blue-400 border border-blue-500/30">
-                  {userInitials}
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB]/20 text-xs font-bold text-blue-400 border border-blue-500/30 overflow-hidden">
+                  {user?.avatar ? (
+                    <img
+                      src={resolveAssetUrl(user.avatar)}
+                      alt={user.name || 'User'}
+                      className="h-full w-full object-cover"
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                      }}
+                    />
+                  ) : (
+                    userInitials
+                  )}
                 </span>
                 <div className="truncate">
                   <div className="text-xs font-medium text-white truncate">
@@ -288,7 +299,7 @@ function Sidebar({ isOpen, onClose }) {
                 onClick={async () => {
                   onClose?.();
                   await logout();
-                  navigate('/');
+                  window.location.replace('/');
                 }}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-400 transition-colors cursor-pointer"
                 title="Sign Out"

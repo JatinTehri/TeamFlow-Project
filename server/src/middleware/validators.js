@@ -140,8 +140,8 @@ const addEmployeeValidation = [
 
   body('role')
     .optional()
-    .isIn(['admin', 'member'])
-    .withMessage("Role must be either 'admin' or 'member'"),
+    .isIn(['admin', 'manager', 'member'])
+    .withMessage("Role must be 'admin', 'manager', or 'member'"),
 
   validate,
 ];
@@ -255,8 +255,8 @@ const createTaskValidation = [
 
   body('priority')
     .optional()
-    .isIn(['Low', 'Medium', 'High', 'Critical'])
-    .withMessage("Priority must be one of: 'Low', 'Medium', 'High', 'Critical'"),
+    .isIn(['Low', 'Medium', 'High'])
+    .withMessage("Priority must be one of: 'Low', 'Medium', 'High'"),
 
   body('dueDate')
     .optional({ checkFalsy: true })
@@ -301,8 +301,8 @@ const updateTaskValidation = [
 
   body('priority')
     .optional()
-    .isIn(['Low', 'Medium', 'High', 'Critical'])
-    .withMessage("Priority must be one of: 'Low', 'Medium', 'High', 'Critical'"),
+    .isIn(['Low', 'Medium', 'High'])
+    .withMessage("Priority must be one of: 'Low', 'Medium', 'High'"),
 
   body('dueDate')
     .optional({ checkFalsy: true })

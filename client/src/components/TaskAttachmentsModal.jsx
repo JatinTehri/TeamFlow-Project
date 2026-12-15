@@ -3,7 +3,9 @@ import {
   uploadTaskAttachmentsApi,
   deleteTaskAttachmentApi,
   getTaskAttachmentDownloadUrl,
+  getStoredAuth,
 } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 /**
  * TaskAttachmentsModal
@@ -27,7 +29,13 @@ export default function TaskAttachmentsModal({
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [deletingId, setDeletingId] = useState(null);
+  const [downloadingId, setDownloadingId] = useState(null);
   const fileInputRef = useRef(null);
+  const { user: authUser, activeOrgRole } = useAuth() || {};
+  const storedAuth = getStoredAuth();
+  const currentUserId = authUser?.id || authUser?._id || storedAuth?.user?.id || storedAuth?.user?._id;
+  const currentRole = activeOrgRole || storedAuth?.organisation?.role || '';
+  const isAdminOrOwner = ['owner', 'admin'].includes(currentRole);
 
   const taskId = task?._id || task?.id;
 
@@ -93,6 +101,53 @@ export default function TaskAttachmentsModal({
       setError(err.message || 'Failed to delete attachment.');
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleOpenOrDownload = async (att, download = false) => {
+    setError('');
+    setDownloadingId(att._id);
+    try {
+      const targetUrl = getTaskAttachmentDownloadUrl(taskId, att._id, download);
+      const auth = getStoredAuth();
+      const headers = {};
+      if (auth?.token) {
+        headers['Authorization'] = `Bearer ${auth.token}`;
+      }
+      const res = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        let message = 'Failed to fetch attachment.';
+        try {
+          const errJson = await res.json();
+          message = errJson.error?.message || message;
+        } catch {
+          // non-JSON response
+        }
+        throw new Error(message);
+      }
+
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      if (download) {
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = att.originalName || 'attachment';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      } else {
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      }
+    } catch (err) {
+      setError(err.message || 'Unable to access attachment.');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -176,6 +231,10 @@ export default function TaskAttachmentsModal({
               const downloadUrl = getTaskAttachmentDownloadUrl(taskId, att._id, true);
               const previewUrl = getTaskAttachmentDownloadUrl(taskId, att._id, false);
               const isDeleting = deletingId === att._id;
+              const isDownloading = downloadingId === att._id;
+              const uploaderId = att.uploadedBy?._id || att.uploadedBy?.id || att.uploadedBy;
+              const isUploader = Boolean(currentUserId && uploaderId && uploaderId.toString() === currentUserId.toString());
+              const allowDelete = currentUserId ? (isAdminOrOwner || isUploader) : canDelete;
 
               return (
                 <div
@@ -202,23 +261,29 @@ export default function TaskAttachmentsModal({
                   <div className="flex items-center gap-1.5 shrink-0">
                     <a
                       href={previewUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg transition"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleOpenOrDownload(att, false);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg transition cursor-pointer"
                       title="Preview in browser"
                     >
-                      View
+                      {isDownloading ? '...' : 'View'}
                     </a>
 
                     <a
                       href={downloadUrl}
-                      className="px-2.5 py-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200/50 dark:border-blue-800/80 rounded-lg transition"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleOpenOrDownload(att, true);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200/50 dark:border-blue-800/80 rounded-lg transition cursor-pointer"
                       title="Download file"
                     >
                       Download
                     </a>
 
-                    {canDelete && (
+                    {allowDelete && (
                       <button
                         onClick={() => handleDelete(att._id)}
                         disabled={isDeleting}

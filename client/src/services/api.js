@@ -6,7 +6,30 @@
  * Connects directly to the Express + MongoDB backend with zero mock data.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const rawApiBaseUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api')
+  .trim()
+  .replace(/\/+$/, '');
+const API_BASE_URL =
+  rawApiBaseUrl.startsWith('http') && !/\/api$/i.test(rawApiBaseUrl)
+    ? `${rawApiBaseUrl}/api`
+    : rawApiBaseUrl;
+
+const API_ORIGIN = API_BASE_URL.startsWith('http')
+  ? API_BASE_URL.replace(/\/api\/?$/, '')
+  : '';
+
+/**
+ * Resolve backend asset paths (e.g. /api/auth/avatar/...) against API_ORIGIN
+ * so images load consistently in both Vite local dev and split-origin deployments.
+ */
+export const resolveAssetUrl = (assetPath) => {
+  if (!assetPath || typeof assetPath !== 'string') return '';
+  if (/^(https?:|data:|blob:)/i.test(assetPath)) return assetPath;
+  if (assetPath.startsWith('/') && API_ORIGIN) {
+    return `${API_ORIGIN}${assetPath}`;
+  }
+  return assetPath;
+};
 
 /* ── Auth Helpers ────────────────────────── */
 export const getStoredAuth = () => {
@@ -211,7 +234,18 @@ export const fetchOrgMembers = async (orgId, params = {}) => {
   if (params.search) searchParams.set('search', params.search);
 
   const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
-  const url = orgId ? `${API_BASE_URL}/orgs/${orgId}/members${qs}` : `${API_BASE_URL}/orgs/current/members${qs}`;
+  const auth = getStoredAuth();
+  const resolvedOrgId =
+    orgId ||
+    localStorage.getItem('teamflow_active_org_id') ||
+    auth?.organisation?.id ||
+    auth?.organisation?._id;
+
+  if (!resolvedOrgId) {
+    throw new Error('Active workspace is required to fetch organisation members.');
+  }
+
+  const url = `${API_BASE_URL}/orgs/${resolvedOrgId}/members${qs}`;
   const res = await fetch(url, {
     method: 'GET',
     headers: getHeaders(),

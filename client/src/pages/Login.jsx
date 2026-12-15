@@ -21,8 +21,8 @@ function Login() {
   const emailParam = searchParams.get('email');
 
   const [form, setForm] = useState({
-    email: emailParam || 'admin@teamflow.io',
-    password: emailParam ? '' : 'Password123!',
+    email: emailParam || '',
+    password: '',
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);

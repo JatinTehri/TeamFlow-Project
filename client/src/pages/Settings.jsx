@@ -10,6 +10,7 @@ import {
   removeOrgMemberApi,
   uploadAvatarApi,
   updateUserProfileApi,
+  resolveAssetUrl,
 } from '../services/api';
 
 /**
@@ -337,7 +338,7 @@ function Settings() {
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-blue-50 dark:bg-blue-950/70 border border-blue-200/50 dark:border-blue-800 text-xl font-bold text-blue-600 dark:text-blue-400 overflow-hidden shadow-xs">
               {userAvatar ? (
-                <img src={userAvatar} alt={userName} className="h-full w-full object-cover" />
+                <img src={resolveAssetUrl(userAvatar)} alt={userName} className="h-full w-full object-cover" />
               ) : (
                 <span>{userName ? userName.charAt(0).toUpperCase() : 'U'}</span>
               )}

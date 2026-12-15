@@ -179,7 +179,17 @@ const login = async (req, res, next) => {
       });
     }
 
-    // 2. Verify password hash
+    // 2. Guard against Google-only users without a local passwordHash
+    if (!user.passwordHash) {
+      return res.status(401).json({
+        success: false,
+        error: {
+          message: 'This account uses Google Sign-In and has no password configured. Please continue with Google.',
+        },
+      });
+    }
+
+    // 3. Verify password hash
     const isMatch = await bcrypt.compare(password, user.passwordHash);
     if (!isMatch) {
       return res.status(401).json({

@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Task, Project, Membership, User } = require('../models');
+const { Task, Project, Membership, User, Comment } = require('../models');
 const { sendTaskAssignmentEmail } = require('../services/mailer');
 const { createNotification } = require('../services/notificationService');
 const { parsePagination, formatPaginatedResponse, escapeRegex } = require('../utils/pagination');
@@ -54,7 +54,7 @@ const getProjectTasks = async (req, res, next) => {
     };
 
     if (req.query.status && ['To Do', 'In Progress', 'Completed', 'Pending'].includes(req.query.status)) {
-      filter.status = req.query.status;
+      filter.status = req.query.status === 'Pending' ? 'To Do' : req.query.status;
     }
 
     if (req.query.priority && ['Low', 'Medium', 'High'].includes(req.query.priority)) {
@@ -68,7 +68,12 @@ const getProjectTasks = async (req, res, next) => {
     // Overdue & Due Date Filters
     if (req.query.overdue === 'true' || req.query.dueDateFilter === 'overdue') {
       filter.dueDate = { $lt: new Date() };
-      filter.status = { $ne: 'Completed' };
+      if (!filter.status) {
+        filter.status = { $ne: 'Completed' };
+      } else if (filter.status === 'Completed') {
+        // Completed tasks are never overdue; ensure impossible match without overwriting caller filter
+        filter.$and = [...(filter.$and || []), { status: { $ne: 'Completed' } }];
+      }
     } else if (req.query.dueDateFilter === 'upcoming') {
       filter.dueDate = { $gte: new Date(new Date().setHours(0, 0, 0, 0)) };
     } else if (req.query.dueDateFilter === 'past_due') {
@@ -138,7 +143,9 @@ const getProjectTasks = async (req, res, next) => {
  */
 const getMyTasks = async (req, res, next) => {
   try {
-    if (req.query.orgId && !mongoose.Types.ObjectId.isValid(req.query.orgId)) {
+    const requestedOrgId = req.query.orgId || req.headers['x-org-id'];
+
+    if (requestedOrgId && !mongoose.Types.ObjectId.isValid(requestedOrgId)) {
       return res.status(400).json({
         success: false,
         error: { message: 'Invalid organisation ID format.' },
@@ -146,22 +153,22 @@ const getMyTasks = async (req, res, next) => {
     }
 
     // Find all organisations user belongs to
-    const userMemberships = await Membership.find({ userId: req.user._id });
+    const userMemberships = await Membership.find({ userId: req.user._id }).sort({ createdAt: 1 });
     const orgIds = userMemberships.map((m) => m.orgId);
 
-    // Organisation scoping
+    // Organisation scoping (respects query ?orgId= or active x-org-id workspace header)
     let targetOrgFilter = { $in: orgIds };
     let activeMembership = userMemberships[0];
 
-    if (req.query.orgId) {
-      const matched = userMemberships.find((m) => m.orgId.toString() === req.query.orgId);
+    if (requestedOrgId) {
+      const matched = userMemberships.find((m) => m.orgId.toString() === requestedOrgId.toString());
       if (!matched) {
         return res.status(403).json({
           success: false,
           error: { message: 'Access denied. You do not belong to this organisation.' },
         });
       }
-      targetOrgFilter = new mongoose.Types.ObjectId(req.query.orgId);
+      targetOrgFilter = new mongoose.Types.ObjectId(requestedOrgId);
       activeMembership = matched;
     }
 
@@ -198,7 +205,11 @@ const getMyTasks = async (req, res, next) => {
     // Overdue & Due Date Filters
     if (req.query.overdue === 'true' || req.query.dueDateFilter === 'overdue') {
       filter.dueDate = { $lt: new Date() };
-      filter.status = { $ne: 'Completed' };
+      if (!filter.status) {
+        filter.status = { $ne: 'Completed' };
+      } else if (filter.status === 'Completed') {
+        filter.$and = [...(filter.$and || []), { status: { $ne: 'Completed' } }];
+      }
     } else if (req.query.dueDateFilter === 'upcoming') {
       filter.dueDate = { $gte: new Date(new Date().setHours(0, 0, 0, 0)) };
     } else if (req.query.dueDateFilter === 'past_due') {
@@ -1231,7 +1242,8 @@ const deleteTask = async (req, res, next) => {
       }
     }
 
-    // Delete task from MongoDB
+    // Delete task and associated comments from MongoDB
+    await Comment.deleteMany({ task: task._id });
     await Task.deleteOne({ _id: task._id });
 
     // Record activity

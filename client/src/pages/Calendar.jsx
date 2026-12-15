@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { fetchOrgTasksApi, fetchProjectsApi, updateTaskStatusApi } from '../services/api';
+import { fetchOrgTasksApi, fetchProjectsApi, updateTaskStatusApi, resolveAssetUrl } from '../services/api';
 import TaskCommentsModal from '../components/TaskCommentsModal';
 import TaskAttachmentsModal from '../components/TaskAttachmentsModal';
 
@@ -76,7 +76,7 @@ function Calendar() {
     }
   }, [activeOrgId]);
 
-  // 2. Fetch tasks for the calendar
+  // 2. Fetch tasks for the visible calendar date range
   const loadTasks = useCallback(async () => {
     if (!activeOrgId) {
       setLoading(false);
@@ -85,9 +85,25 @@ function Calendar() {
     setLoading(true);
     setError('');
     try {
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+      let rangeStart;
+      let rangeEnd;
+
+      if (viewMode === 'month') {
+        rangeStart = new Date(year, month, -6, 0, 0, 0, 0);
+        rangeEnd = new Date(year, month + 1, 7, 23, 59, 59, 999);
+      } else {
+        const curr = new Date(currentDate);
+        rangeStart = new Date(curr.getFullYear(), curr.getMonth(), curr.getDate() - curr.getDay(), 0, 0, 0, 0);
+        rangeEnd = new Date(rangeStart.getFullYear(), rangeStart.getMonth(), rangeStart.getDate() + 6, 23, 59, 59, 999);
+      }
+
       const params = {
         orgId: activeOrgId,
         hasDueDate: 'true', // Only tasks with due dates belong on calendar
+        startDate: rangeStart.toISOString(),
+        endDate: rangeEnd.toISOString(),
       };
       if (selectedProjectId && selectedProjectId !== 'ALL') {
         params.projectId = selectedProjectId;
@@ -100,7 +116,7 @@ function Calendar() {
     } finally {
       setLoading(false);
     }
-  }, [activeOrgId, selectedProjectId]);
+  }, [activeOrgId, selectedProjectId, currentDate, viewMode]);
 
   useEffect(() => {
     loadProjects();
@@ -818,7 +834,7 @@ function Calendar() {
                       >
                         <div className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 dark:bg-blue-950 text-[10px] font-bold text-blue-600 dark:text-blue-400 overflow-hidden">
                           {assignee.avatar ? (
-                            <img src={assignee.avatar} alt={assignee.name} className="h-full w-full object-cover" />
+                            <img src={resolveAssetUrl(assignee.avatar)} alt={assignee.name} className="h-full w-full object-cover" />
                           ) : (
                             <span>{assignee.name ? assignee.name.charAt(0).toUpperCase() : 'U'}</span>
                           )}

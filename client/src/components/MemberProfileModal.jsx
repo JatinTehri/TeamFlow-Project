@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { fetchMemberProfileApi, uploadAvatarApi } from '../services/api';
+import { fetchMemberProfileApi, uploadAvatarApi, resolveAssetUrl } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
 /**
@@ -190,7 +190,7 @@ function MemberProfileModal({ memberId, orgId, onClose, onAvatarUpdated }) {
                 <div className="flex h-24 w-24 items-center justify-center rounded-2xl border-4 border-white dark:border-[#111827] bg-blue-100 dark:bg-blue-950/80 text-2xl font-bold text-blue-600 dark:text-blue-400 shadow-md overflow-hidden shrink-0">
                   {member?.avatar ? (
                     <img
-                      src={member.avatar}
+                      src={resolveAssetUrl(member.avatar)}
                       alt={member.name || 'Member'}
                       className="h-full w-full object-cover"
                       onError={(e) => {

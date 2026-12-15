@@ -241,13 +241,9 @@ const addMember = async (req, res, next) => {
       });
 
       isNewUserCreated = true;
-    } else {
-      // If user exists and a new password was provided, update their password so they can log in
-      if (password && typeof password === 'string' && password.length >= 6) {
-        targetUser.passwordHash = await bcrypt.hash(password, 10);
-        await targetUser.save();
-      }
     }
+    // Security: Never overwrite passwordHash or credentials for an existing user.
+    // Existing users retain their own password / OAuth sign-in credentials across organisations.
 
     // 4. Prevent duplicate memberships in the same organisation
     const existingMembership = await Membership.findOne({

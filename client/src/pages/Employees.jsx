@@ -11,6 +11,7 @@ import {
   resendInvitationApi,
   revokeInvitationApi,
   getStoredAuth,
+  resolveAssetUrl,
 } from '../services/api';
 import PaginationControls from '../components/PaginationControls';
 import MemberProfileModal from '../components/MemberProfileModal';
@@ -655,7 +656,7 @@ function Employees() {
                             title="View member profile"
                           >
                             {emp.avatar ? (
-                              <img src={emp.avatar} alt={emp.name} className="h-full w-full object-cover" />
+                              <img src={resolveAssetUrl(emp.avatar)} alt={emp.name} className="h-full w-full object-cover" />
                             ) : (
                               <span>{emp.name ? emp.name.charAt(0).toUpperCase() : 'U'}</span>
                             )}
@@ -796,7 +797,7 @@ function Employees() {
                                 title="View profile"
                               >
                                 {emp.avatar ? (
-                                  <img src={emp.avatar} alt={emp.name} className="h-full w-full object-cover" />
+                                  <img src={resolveAssetUrl(emp.avatar)} alt={emp.name} className="h-full w-full object-cover" />
                                 ) : (
                                   <span>{emp.name ? emp.name.charAt(0).toUpperCase() : 'U'}</span>
                                 )}
@@ -1051,8 +1052,8 @@ function Employees() {
                               {inviteActionLoading === inv._id ? 'Resending...' : 'Resend'}
                             </button>
 
-                            {/* Cancel button */}
-                            {inv.status !== 'expired' && (
+                            {/* Cancel button (Admin/Owner only) */}
+                            {isAdminOrOwner && inv.status !== 'expired' && (
                               <button
                                 type="button"
                                 disabled={inviteActionLoading === inv._id}

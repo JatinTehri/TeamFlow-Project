@@ -398,12 +398,12 @@ const MyTasks = () => {
                           Overdue
                         </span>
                       )}
-                      {task.project && (
+                      {(task.projectId || task.project) && (
                         <Link
-                          to={`/projects/${task.project._id || task.project}`}
+                          to={`/projects/${(task.projectId || task.project)._id || task.projectId || task.project}`}
                           className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-0.5 rounded-full transition-colors border border-blue-200/50 dark:border-blue-800/60"
                         >
-                          📁 {task.project.name || 'View Project'}
+                          📁 {(task.projectId || task.project).name || 'View Project'}
                         </Link>
                       )}
                     </div>

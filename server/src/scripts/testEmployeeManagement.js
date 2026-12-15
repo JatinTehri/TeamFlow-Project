@@ -249,6 +249,138 @@ async function run() {
     const finalIds = finalDirRes.data.members.map((m) => m.userId.toString());
     assert(!finalIds.includes(employeeUserId.toString()), 'Employee no longer in organisation directory');
 
+    // -----------------------------------------------------------------
+    // 9. Security Fix: Adding Existing User Must Not Overwrite Password
+    // -----------------------------------------------------------------
+    console.log('\n[Step 9] Security Check: Existing User Credential Preservation & RBAC...');
+    const orgBOwnerEmail = `orgb_owner_${timestamp}@company.com`;
+    const orgBOriginalPassword = 'OrgBOriginalPass123!';
+    const attackerAttemptPassword = 'AttackerOverwrite999!';
+
+    const orgBRegRes = await request('POST', '/api/auth/register', {
+      name: `Org B Owner ${timestamp}`,
+      email: orgBOwnerEmail,
+      password: orgBOriginalPassword,
+      organisationName: `Beta Security Org ${timestamp}`,
+    });
+    assert(orgBRegRes.status === 201, 'Registered isolated Org B owner');
+    const orgBId = orgBRegRes.data.organisation.id;
+    const orgBOwnerId = orgBRegRes.data.user.id;
+
+    // Capture original passwordHash before cross-org addMember call
+    const existingUserBefore = await User.findById(orgBOwnerId);
+    assert(Boolean(existingUserBefore && existingUserBefore.passwordHash), 'Existing user has a stored passwordHash');
+    const originalPasswordHash = existingUserBefore.passwordHash;
+
+    // Owner A adds Org B Owner to Org A while passing a different password
+    const addExistingRes = await request(
+      'POST',
+      `/api/orgs/${orgId}/members`,
+      {
+        name: 'Tampered Display Name',
+        email: orgBOwnerEmail,
+        password: attackerAttemptPassword,
+        role: 'member',
+      },
+      { Authorization: `Bearer ${ownerToken}` }
+    );
+    assert(addExistingRes.status === 201, 'Existing user added to Org A with status 201');
+    assert(
+      addExistingRes.data.member.userId.toString() === orgBOwnerId.toString(),
+      'Linked existing User document instead of creating duplicate user'
+    );
+    assert(addExistingRes.data.member.role === 'member', 'Assigned member role in Org A');
+
+    // Verify passwordHash in MongoDB is completely unchanged
+    const existingUserAfter = await User.findById(orgBOwnerId);
+    assert(
+      existingUserAfter.passwordHash === originalPasswordHash,
+      'Existing user passwordHash in MongoDB was NOT overwritten'
+    );
+
+    // Verify original password still logs in successfully
+    const validLoginRes = await request('POST', '/api/auth/login', {
+      email: orgBOwnerEmail,
+      password: orgBOriginalPassword,
+    });
+    assert(validLoginRes.status === 200, 'Existing user can still log in with original password');
+    assert(Boolean(validLoginRes.data.token), 'Login returned valid JWT token');
+    const orgBOwnerToken = validLoginRes.data.token;
+
+    // Verify attacker-supplied password is rejected
+    const attackerLoginRes = await request('POST', '/api/auth/login', {
+      email: orgBOwnerEmail,
+      password: attackerAttemptPassword,
+    });
+    assert(attackerLoginRes.status === 401, 'Attacker-supplied password is rejected with 401');
+
+    // Verify memberships across both organisations remain accurate & isolated
+    const orgAMembership = await Membership.findOne({ orgId, userId: orgBOwnerId });
+    const orgBMembership = await Membership.findOne({ orgId: orgBId, userId: orgBOwnerId });
+    assert(orgAMembership && orgAMembership.role === 'member', 'Membership in Org A has role member');
+    assert(orgBMembership && orgBMembership.role === 'owner', 'Membership in Org B retains role owner');
+
+    // Duplicate add in same org rejected with 409
+    const duplicateAddRes = await request(
+      'POST',
+      `/api/orgs/${orgId}/members`,
+      {
+        name: 'Duplicate Test',
+        email: orgBOwnerEmail,
+        role: 'member',
+      },
+      { Authorization: `Bearer ${ownerToken}` }
+    );
+    assert(duplicateAddRes.status === 409, 'Duplicate membership in same org rejected with 409');
+
+    // Unauthorized access checks on addMember endpoint
+    const unauthAddRes = await request('POST', `/api/orgs/${orgId}/members`, {
+      name: 'Unauth User',
+      email: `unauth_${timestamp}@company.com`,
+      role: 'member',
+    });
+    assert(unauthAddRes.status === 401, 'Unauthenticated addMember request rejected with 401');
+
+    const memberAttemptRes = await request(
+      'POST',
+      `/api/orgs/${orgId}/members`,
+      {
+        name: 'Unauthorized Add',
+        email: `unauth2_${timestamp}@company.com`,
+        role: 'member',
+      },
+      { Authorization: `Bearer ${orgBOwnerToken}`, 'x-org-id': orgId }
+    );
+    assert(memberAttemptRes.status === 403, 'Non-admin/non-owner member blocked from addMember with 403');
+
+    const outsiderUserRes = await request('POST', '/api/auth/register', {
+      name: `Outsider ${timestamp}`,
+      email: `outsider_${timestamp}@company.com`,
+      password: 'Password123!',
+      organisationName: `Outsider Org ${timestamp}`,
+    });
+    assert(outsiderUserRes.status === 201, 'Registered isolated outsider user');
+    const outsiderRes = await request(
+      'POST',
+      `/api/orgs/${orgId}/members`,
+      {
+        name: 'Cross Org Intruder',
+        email: `intruder_${timestamp}@company.com`,
+        role: 'member',
+      },
+      { Authorization: `Bearer ${outsiderUserRes.data.token}` }
+    );
+    assert(outsiderRes.status === 403, 'User outside organisation blocked from addMember with 403');
+
+    // Clean up isolated test documents created during this run
+    await Promise.all([
+      Task.deleteMany({ orgId: { $in: [orgId, orgBId, outsiderUserRes.data.organisation.id] } }),
+      Project.deleteMany({ orgId: { $in: [orgId, orgBId, outsiderUserRes.data.organisation.id] } }),
+      Membership.deleteMany({ orgId: { $in: [orgId, orgBId, outsiderUserRes.data.organisation.id] } }),
+      Organisation.deleteMany({ _id: { $in: [orgId, orgBId, outsiderUserRes.data.organisation.id] } }),
+      User.deleteMany({ _id: { $in: [ownerId, employeeUserId, orgBOwnerId, outsiderUserRes.data.user.id] } }),
+    ]);
+
     console.log('\n================================================================');
     console.log('🎉 ALL EMPLOYEE ACCOUNT & DASHBOARD SYNC TESTS PASSED!');
     console.log('================================================================\n');

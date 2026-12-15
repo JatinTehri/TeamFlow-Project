@@ -1,5 +1,19 @@
 const nodemailer = require('nodemailer');
 const { Resend } = require('resend');
+const { getClientUrl, buildInvitationUrl } = require('../config/env');
+
+/**
+ * Escape HTML special characters before interpolating user/org/project data into HTML emails.
+ */
+const escapeHtml = (value) => {
+  if (value === undefined || value === null) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
 
 /**
  * mailer.js
@@ -252,7 +266,7 @@ const sendTaskAssignmentEmail = async ({
   taskId,
   projectId,
 }) => {
-  const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+  const clientUrl = getClientUrl() || 'http://localhost:5173';
   const taskUrl = `${clientUrl}/projects/${projectId}?task=${taskId}`;
   const formattedDueDate = dueDate ? new Date(dueDate).toISOString().split('T')[0] : 'None set';
 
@@ -274,28 +288,36 @@ Open Task: ${taskUrl}
 Regards,
 TeamFlow`;
 
+  const safeRecipientName = escapeHtml(recipientName || 'Team Member');
+  const safeProjectName = escapeHtml(projectName);
+  const safeTaskTitle = escapeHtml(taskTitle);
+  const safePriority = escapeHtml(priority);
+  const safeDueDate = escapeHtml(formattedDueDate);
+  const safeDescription = taskDescription ? escapeHtml(taskDescription) : '';
+  const safeTaskUrl = escapeHtml(taskUrl);
+
   const html = `
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #E2E8F0; border-radius: 12px; color: #1E202A;">
   <div style="border-bottom: 2px solid #5B4BDB; padding-bottom: 12px; margin-bottom: 20px;">
     <h2 style="color: #5B4BDB; margin: 0; font-size: 20px;">TeamFlow</h2>
   </div>
 
-  <p style="font-size: 15px; margin-bottom: 16px;">Hello <strong>${recipientName || 'Team Member'}</strong>,</p>
+  <p style="font-size: 15px; margin-bottom: 16px;">Hello <strong>${safeRecipientName}</strong>,</p>
 
   <p style="font-size: 14px; color: #475569; margin-bottom: 20px;">You have been assigned to the following task:</p>
 
   <div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
-    <p style="margin: 6px 0; font-size: 14px;"><strong>Project:</strong> ${projectName}</p>
-    <p style="margin: 6px 0; font-size: 14px;"><strong>Task:</strong> ${taskTitle}</p>
-    <p style="margin: 6px 0; font-size: 14px;"><strong>Priority:</strong> <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; background: #EEEDFD; color: #5B4BDB; font-weight: 600;">${priority}</span></p>
-    <p style="margin: 6px 0; font-size: 14px;"><strong>Due Date:</strong> ${formattedDueDate}</p>
-    ${taskDescription ? `<p style="margin: 6px 0; font-size: 14px;"><strong>Description:</strong> ${taskDescription}</p>` : ''}
+    <p style="margin: 6px 0; font-size: 14px;"><strong>Project:</strong> ${safeProjectName}</p>
+    <p style="margin: 6px 0; font-size: 14px;"><strong>Task:</strong> ${safeTaskTitle}</p>
+    <p style="margin: 6px 0; font-size: 14px;"><strong>Priority:</strong> <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; background: #EEEDFD; color: #5B4BDB; font-weight: 600;">${safePriority}</span></p>
+    <p style="margin: 6px 0; font-size: 14px;"><strong>Due Date:</strong> ${safeDueDate}</p>
+    ${safeDescription ? `<p style="margin: 6px 0; font-size: 14px;"><strong>Description:</strong> ${safeDescription}</p>` : ''}
   </div>
 
   <p style="font-size: 14px; color: #475569; margin-bottom: 24px;">Please log in to TeamFlow to view the task and update its status as you make progress.</p>
 
   <div style="margin-bottom: 24px;">
-    <a href="${taskUrl}" style="background-color: #5B4BDB; color: #ffffff; padding: 10px 20px; border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; display: inline-block;">Open Task in TeamFlow</a>
+    <a href="${safeTaskUrl}" style="background-color: #5B4BDB; color: #ffffff; padding: 10px 20px; border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; display: inline-block;">Open Task in TeamFlow</a>
   </div>
 
   <hr style="border: none; border-top: 1px solid #E2E8F0; margin: 24px 0;" />
@@ -320,9 +342,18 @@ const sendInvitationEmail = async ({
   role,
   inviteToken,
 }) => {
-  const frontendUrl = process.env.FRONTEND_URL || process.env.CLIENT_URL || 'http://localhost:5173';
-  const cleanBaseUrl = frontendUrl.replace(/\/+$/, '');
-  const inviteUrl = `${cleanBaseUrl}/invite/${inviteToken}`;
+  let inviteUrl;
+  try {
+    inviteUrl = buildInvitationUrl(inviteToken, { allowLocalhostInProduction: false });
+  } catch (configError) {
+    console.error('[Mailer] Refusing to send invitation email with invalid production URL:', configError.message);
+    return {
+      sent: false,
+      provider: 'configuration',
+      reason: configError.message,
+      deliveryStatus: 'failed',
+    };
+  }
 
   const subject = `You've been invited to join ${organisationName} on TeamFlow`;
 
@@ -341,6 +372,11 @@ If you were not expecting this invitation, you can ignore this email.
 Regards,
 TeamFlow Team`;
 
+  const safeInviterName = escapeHtml(inviterName || 'An administrator');
+  const safeOrgName = escapeHtml(organisationName);
+  const safeRole = escapeHtml(role);
+  const safeInviteUrl = escapeHtml(inviteUrl);
+
   const html = `
 <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px; border: 1px solid #E2E8F0; border-radius: 16px; background-color: #FFFFFF; color: #0F172A;">
   <div style="border-bottom: 2px solid #2563EB; padding-bottom: 16px; margin-bottom: 24px; display: flex; align-items: center;">
@@ -350,7 +386,7 @@ TeamFlow Team`;
   <p style="font-size: 15px; font-weight: 600; color: #0F172A; margin-bottom: 14px;">Hello,</p>
 
   <p style="font-size: 14px; line-height: 1.6; color: #334155; margin-bottom: 20px;">
-    <strong>${inviterName || 'An administrator'}</strong> has invited you to join <strong>${organisationName}</strong> on TeamFlow as a <strong>${role}</strong>.
+    <strong>${safeInviterName}</strong> has invited you to join <strong>${safeOrgName}</strong> on TeamFlow as a <strong>${safeRole}</strong>.
   </p>
 
   <p style="font-size: 14px; color: #475569; margin-bottom: 24px;">
@@ -358,12 +394,12 @@ TeamFlow Team`;
   </p>
 
   <div style="margin-bottom: 28px;">
-    <a href="${inviteUrl}" style="background-color: #2563EB; color: #ffffff; padding: 13px 26px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 700; display: inline-block; box-shadow: 0 2px 4px rgba(37,99,235,0.2);">Accept Invitation</a>
+    <a href="${safeInviteUrl}" style="background-color: #2563EB; color: #ffffff; padding: 13px 26px; border-radius: 10px; text-decoration: none; font-size: 14px; font-weight: 700; display: inline-block; box-shadow: 0 2px 4px rgba(37,99,235,0.2);">Accept Invitation</a>
   </div>
 
   <div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px; padding: 14px; margin-bottom: 24px;">
     <p style="font-size: 12px; color: #64748B; margin: 0 0 6px 0;">If the button above does not work, copy and paste this link into your browser:</p>
-    <a href="${inviteUrl}" style="font-size: 11px; color: #2563EB; word-break: break-all;">${inviteUrl}</a>
+    <a href="${safeInviteUrl}" style="font-size: 11px; color: #2563EB; word-break: break-all;">${safeInviteUrl}</a>
   </div>
 
   <p style="font-size: 12px; color: #64748B; margin-bottom: 8px;">

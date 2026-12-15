@@ -137,6 +137,84 @@ async function runTestSuite() {
   assert(text.includes('/invite/' + rawToken), 'Plain text fallback contains full invite link');
   assert(text.includes('7 days'), 'Plain text fallback mentions 7-day expiration');
 
+  // Regression tests: Public production CLIENT_URL vs Local development vs Blocking localhost in production emails
+  {
+    const prevEnv = {
+      NODE_ENV: process.env.NODE_ENV,
+      CLIENT_URL: process.env.CLIENT_URL,
+      FRONTEND_URL: process.env.FRONTEND_URL,
+      RESEND_API_KEY: process.env.RESEND_API_KEY,
+    };
+    try {
+      const { buildInvitationUrl } = require('../config/env');
+      const prodPublicUrl = 'https://teamflow-app.onrender.com';
+
+      // Case 1: Production with trailing-slash CLIENT_URL and stale localhost FRONTEND_URL
+      process.env.NODE_ENV = 'production';
+      process.env.CLIENT_URL = `${prodPublicUrl}/`;
+      process.env.FRONTEND_URL = 'http://localhost:5173';
+      process.env.RESEND_API_KEY = 're_test_prod_key';
+
+      mockSentPayload = null;
+      const prodEmailResult = await mailer.sendInvitationEmail({
+        recipientEmail: 'remote.user@company.com',
+        organisationName: 'Global Ops',
+        inviterName: 'Alice Owner',
+        role: 'member',
+        inviteToken: rawToken,
+      });
+
+      const expectedProdInviteUrl = `${prodPublicUrl}/invite/${rawToken}`;
+      assert(prodEmailResult.sent === true, 'Production invitation email sends when public CLIENT_URL is configured');
+      assert(mockSentPayload !== null, 'Resend client called in production mode');
+      assert(buildInvitationUrl(rawToken) === expectedProdInviteUrl, 'buildInvitationUrl produces exact public URL without double slash');
+      assert(mockSentPayload.html.includes(`href="${expectedProdInviteUrl}"`), 'Production HTML button href uses public CLIENT_URL');
+      assert(mockSentPayload.html.includes(`>${expectedProdInviteUrl}</a>`), 'Production HTML fallback link uses public CLIENT_URL');
+      assert(mockSentPayload.text.includes(expectedProdInviteUrl), 'Production plain-text fallback uses public CLIENT_URL');
+      assert(!/localhost|127\.0\.0\.1/i.test(mockSentPayload.html), 'Production invitation HTML contains no localhost or 127.0.0.1');
+      assert(!/localhost|127\.0\.0\.1/i.test(mockSentPayload.text), 'Production invitation text contains no localhost or 127.0.0.1');
+
+      // Case 2: Production with missing or localhost CLIENT_URL must NOT dispatch localhost emails
+      process.env.CLIENT_URL = 'http://localhost:5173';
+      process.env.FRONTEND_URL = '';
+      mockSentPayload = null;
+      const blockedLocalResult = await mailer.sendInvitationEmail({
+        recipientEmail: 'remote.user@company.com',
+        organisationName: 'Global Ops',
+        inviterName: 'Alice Owner',
+        role: 'member',
+        inviteToken: rawToken,
+      });
+      assert(blockedLocalResult.sent === false && blockedLocalResult.deliveryStatus === 'failed', 'Production rejects sending localhost invitation emails');
+      assert(mockSentPayload === null, 'Mail provider is never invoked when production URL is localhost');
+
+      delete process.env.CLIENT_URL;
+      const blockedMissingResult = await mailer.sendInvitationEmail({
+        recipientEmail: 'remote.user@company.com',
+        organisationName: 'Global Ops',
+        inviterName: 'Alice Owner',
+        role: 'member',
+        inviteToken: rawToken,
+      });
+      assert(blockedMissingResult.sent === false && blockedMissingResult.deliveryStatus === 'failed', 'Production rejects sending invitation emails when CLIENT_URL is unset');
+      assert(mockSentPayload === null, 'Mail provider is never invoked when production CLIENT_URL is unset');
+
+      // Case 3: Local development without CLIENT_URL falls back cleanly to http://localhost:5173
+      process.env.NODE_ENV = 'development';
+      delete process.env.CLIENT_URL;
+      delete process.env.FRONTEND_URL;
+      assert(
+        buildInvitationUrl(rawToken) === `http://localhost:5173/invite/${rawToken}`,
+        'Local development falls back cleanly to http://localhost:5173/invite/{token}'
+      );
+    } finally {
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }
+
   // -----------------------------------------------------------------
   // SECTION 3: Controller Export & Signature Contracts
   // -----------------------------------------------------------------

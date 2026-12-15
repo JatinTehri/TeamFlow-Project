@@ -12,7 +12,10 @@ const errorHandler = (err, req, res, next) => {
   if (err.name === 'MulterError') {
     statusCode = 400;
     if (err.code === 'LIMIT_FILE_SIZE') {
-      message = 'File size limit exceeded. Maximum allowed size is 5 MB.';
+      const isAvatarUpload = req.originalUrl?.includes('/avatar');
+      message = isAvatarUpload
+        ? 'Avatar image size limit exceeded. Maximum allowed size is 3 MB.'
+        : 'File size limit exceeded. Maximum allowed size is 5 MB.';
     } else if (err.code === 'LIMIT_FILE_COUNT') {
       message = 'Too many files uploaded. Maximum 5 files per request.';
     } else {

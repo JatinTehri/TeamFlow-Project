@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import {
   fetchProjectByIdApi,
   updateProjectApi,
@@ -122,14 +123,15 @@ function ProjectDetails() {
   // Activity Feed Refresh Trigger (Phase 3)
   const [activityRefreshTrigger, setActivityRefreshTrigger] = useState(0);
 
+  const { activeOrgId, organisation: activeOrg, activeOrgRole, isManager: ctxIsManager } = useAuth();
   const auth = getStoredAuth();
-  const userRole = auth?.organisation?.role || 'member';
-  const isManager = ['owner', 'admin', 'manager'].includes(userRole);
+  const userRole = activeOrgRole || activeOrg?.role || auth?.organisation?.role || 'member';
+  const isManager = ctxIsManager || ['owner', 'admin', 'manager'].includes(userRole);
 
   // Load Organisation Employees so all company members appear in task assignees
   const loadOrgEmployees = useCallback(async (targetOrgId) => {
     try {
-      const orgId = targetOrgId || project?.orgId?._id || project?.orgId || auth?.organisation?.id || auth?.organisation?._id;
+      const orgId = targetOrgId || project?.orgId?._id || project?.orgId || activeOrgId || auth?.organisation?.id || auth?.organisation?._id;
       if (orgId) {
         const res = await fetchOrgMembers(orgId, { limit: 100 });
         const memberList = Array.isArray(res) ? res : (res?.members || res?.data || []);
@@ -425,7 +427,7 @@ function ProjectDetails() {
     setShowTeamModal(true);
     setTeamLoading(true);
     try {
-      const orgId = project?.orgId?._id || project?.orgId || auth?.organisation?.id || auth?.organisation?._id;
+      const orgId = project?.orgId?._id || project?.orgId || activeOrgId || auth?.organisation?.id || auth?.organisation?._id;
       const res = await fetchOrgMembers(orgId, { limit: 100 });
       const memberList = Array.isArray(res) ? res : (res?.members || res?.data || []);
       setOrgEmployees(memberList);
@@ -759,6 +761,7 @@ function ProjectDetails() {
               >
                 <option value="Planning">Planning</option>
                 <option value="In Progress">In Progress</option>
+                <option value="On Hold">On Hold</option>
                 <option value="Completed">Completed</option>
               </select>
             </div>
@@ -1776,6 +1779,7 @@ function ProjectDetails() {
                   >
                     <option value="Planning">Planning</option>
                     <option value="In Progress">In Progress</option>
+                    <option value="On Hold">On Hold</option>
                     <option value="Completed">Completed</option>
                   </select>
                 </div>

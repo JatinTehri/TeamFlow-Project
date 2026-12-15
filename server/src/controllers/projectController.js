@@ -1,8 +1,12 @@
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const plansConfig = require('../config/plans');
-const { Project, Membership, Organisation } = require('../models');
+const { Project, Membership, Organisation, Task, Comment } = require('../models');
 const { parsePagination, formatPaginatedResponse, escapeRegex } = require('../utils/pagination');
 const { createNotification } = require('../services/notificationService');
+const { logActivity } = require('../services/activityLog.service');
+const { uploadDir } = require('../middleware/uploadMiddleware');
 
 /**
  * GET /api/projects
@@ -55,7 +59,7 @@ const getProjects = async (req, res, next) => {
     };
 
     // Filter by status if provided
-    if (req.query.status && ['Planning', 'In Progress', 'Completed'].includes(req.query.status)) {
+    if (req.query.status && ['Planning', 'In Progress', 'Completed', 'On Hold'].includes(req.query.status)) {
       filter.status = req.query.status;
     }
 
@@ -128,7 +132,7 @@ const createProject = async (req, res, next) => {
     }
 
     // 2. Validate Status
-    const allowedStatuses = ['Planning', 'In Progress', 'Completed'];
+    const allowedStatuses = ['Planning', 'In Progress', 'Completed', 'On Hold'];
     if (status && !allowedStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
@@ -378,7 +382,7 @@ const updateProject = async (req, res, next) => {
     }
 
     if (status !== undefined) {
-      const allowedStatuses = ['Planning', 'In Progress', 'Completed'];
+      const allowedStatuses = ['Planning', 'In Progress', 'Completed', 'On Hold'];
       if (!allowedStatuses.includes(status)) {
         return res.status(400).json({
           success: false,
@@ -715,13 +719,14 @@ const deleteProject = async (req, res, next) => {
       });
     }
 
-    // Find and delete all project tasks & attachments
+    // Find and delete all project tasks, comments & attachments
     const tasks = await Task.find({ projectId: project._id });
     for (const t of tasks) {
       if (Array.isArray(t.attachments)) {
         for (const att of t.attachments) {
           if (att.storedName) {
-            const filePath = path.join(uploadDir, att.storedName);
+            const safeFilename = path.basename(att.storedName);
+            const filePath = path.join(uploadDir, safeFilename);
             try {
               if (fs.existsSync(filePath)) {
                 fs.unlinkSync(filePath);
@@ -734,6 +739,7 @@ const deleteProject = async (req, res, next) => {
       }
     }
 
+    await Comment.deleteMany({ project: project._id });
     await Task.deleteMany({ projectId: project._id });
     await Project.findByIdAndDelete(project._id);
 

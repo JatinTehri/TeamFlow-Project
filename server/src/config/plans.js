@@ -41,7 +41,7 @@ const plansConfig = [
       'Unlimited active projects',
       'Advanced task assignment & live progress metrics',
       'Role-based permissions (Owner, Admin, Manager, Member)',
-      'Priority 24/7 technical support',
+      'Priority technical support',
       'Complete milestone analytics',
     ],
     limitations: [],

@@ -12,13 +12,14 @@ const {
 const { requireAuth } = require('../middleware/authMiddleware');
 const { registerValidation, loginValidation } = require('../middleware/validators');
 const { uploadAvatar } = require('../middleware/uploadMiddleware');
+const { authRateLimiter } = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
-// Public routes with structured validation
-router.post('/register', registerValidation, register);
-router.post('/login', loginValidation, login);
-router.post('/google', googleAuth);
+// Public credential/auth endpoints (rate limited against brute-force/credential stuffing)
+router.post('/register', authRateLimiter, registerValidation, register);
+router.post('/login', authRateLimiter, loginValidation, login);
+router.post('/google', authRateLimiter, googleAuth);
 router.post('/logout', logout);
 
 // Public route to view/stream user avatar images safely

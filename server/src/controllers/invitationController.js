@@ -7,6 +7,7 @@ const plansConfig = require('../config/plans');
 const { sendInvitationEmail } = require('../services/mailer');
 const { logActivity } = require('../services/activityLog.service');
 const { createNotification } = require('../services/notificationService');
+const { buildInvitationUrl } = require('../config/env');
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
@@ -128,8 +129,7 @@ const createInvitation = async (req, res, next) => {
       expiresAt,
     });
 
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const inviteUrl = `${clientUrl}/invite/${rawToken}`;
+    const inviteUrl = buildInvitationUrl(rawToken);
 
     // 3. Send email notification via configured provider (Resend -> SMTP -> Dev Simulation)
     let emailResult = null;
@@ -535,10 +535,11 @@ const acceptInvitation = async (req, res, next) => {
     const sessionToken = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 
     // Set HttpOnly cookie
+    const isProd = process.env.NODE_ENV === 'production';
     res.cookie('token', sessionToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
@@ -634,8 +635,7 @@ const resendInvitation = async (req, res, next) => {
     invitation.invitedBy = req.user._id;
     await invitation.save();
 
-    const clientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
-    const inviteUrl = `${clientUrl}/invite/${rawToken}`;
+    const inviteUrl = buildInvitationUrl(rawToken);
 
     // Send email notification via configured provider (Resend -> SMTP -> Dev Simulation)
     let emailResult = null;
